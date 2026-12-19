@@ -32,6 +32,7 @@ function createEnemyShipState(cfg, isCarrier) {
     maxHp: cfg.maxHp,
     alive: true,
     burning: false,
+    hitFlashTimer: 0,
     smokeTimer: 0,
     aaTimer: Math.random() * 0.8,
   };
@@ -56,6 +57,7 @@ function createEnemyFighterState(index, centerX, centerZ) {
     hp: 65,
     maxHp: 65,
     alive: true,
+    hitFlashTimer: 0,
     radius: 24,
   };
 }
@@ -80,16 +82,73 @@ export function createCombatState(missionDef) {
     flakClouds: [],  // { pos, age, maxAge, radius, flash }
     explosions: [],  // { pos, age, maxAge, maxRadius, isBig }
     smokePuffs: [],  // { pos, vel, age, maxAge, size, dark }
+    hitSparks: [],   // { pos, vel, age, maxAge }
+    shockwaves: [],  // { pos, age, maxAge, maxRadius, horizontal }
     cannonCooldown: 0,
     missileCooldown: 0,
     missileSide: 1,
     muzzleFlashTimer: 0,
     hitMarkerTimer: 0,
+    lastHitTargetPos: null,
+    lastHitWasKill: false,
+    lastHitText: '',
+    lastHitTimer: 0,
+    cameraKick: 0,
     lockedTarget: null,  // { id, kind, name, pos, vel, dist, lockProgress, locked }
     aaAmbientTimer: 0,
     flakTimer: 0,
     heavyFlak: Boolean(missionDef.heavyFlak),
   };
+}
+
+export function spawnHitSparks(combat, pos, count = 14, speedScale = 1.0) {
+  for (let i = 0; i < count; i++) {
+    const theta = Math.random() * Math.PI * 2;
+    const phi = (Math.random() - 0.35) * Math.PI * 0.85;
+    const spd = (38 + Math.random() * 88) * speedScale;
+    combat.hitSparks.push({
+      pos: [pos[0], pos[1], pos[2]],
+      vel: [
+        Math.cos(theta) * Math.cos(phi) * spd,
+        Math.sin(phi) * spd + 14,
+        Math.sin(theta) * Math.cos(phi) * spd,
+      ],
+      age: 0,
+      maxAge: 0.28 + Math.random() * 0.24,
+    });
+  }
+  if (combat.hitSparks.length > 48) {
+    combat.hitSparks.splice(0, combat.hitSparks.length - 48);
+  }
+}
+
+export function spawnShockwave(combat, pos, maxRadius = 65, horizontal = false) {
+  combat.shockwaves.push({
+    pos: [pos[0], pos[1], pos[2]],
+    age: 0,
+    maxAge: maxRadius > 90 ? 0.68 : 0.44,
+    maxRadius,
+    horizontal,
+  });
+  if (combat.shockwaves.length > 12) {
+    combat.shockwaves.splice(0, combat.shockwaves.length - 12);
+  }
+}
+
+function recordHitFeedback(combat, acPos, hitPos, isKill, isShip, isMissile, scoreText = '') {
+  combat.hitMarkerTimer = isKill ? 0.45 : 0.24;
+  combat.lastHitTargetPos = [hitPos[0], hitPos[1], hitPos[2]];
+  combat.lastHitWasKill = isKill;
+  combat.lastHitText = scoreText;
+  combat.lastHitTimer = isKill ? 1.15 : 0.34;
+
+  spawnHitSparks(combat, hitPos, isKill ? 18 : isMissile ? 16 : 10, isKill ? 1.35 : 1.0);
+  if (isMissile || isKill) {
+    spawnShockwave(combat, hitPos, isKill ? (isShip ? 155 : 82) : 48, isShip);
+    const d = v3Len(v3Sub(hitPos, acPos));
+    const kick = clamp((isKill ? 1.0 : 0.55) * (1 - d / 2600), 0.10, 1.0);
+    combat.cameraKick = Math.max(combat.cameraKick, kick);
+  }
 }
 
 export function spawnExplosion(combat, pos, maxRadius = 48, isBig = false) {
@@ -186,10 +245,12 @@ export function firePlayerMissile(combat, ac) {
 export function stepCombat(combat, ac, mission, dt, timeSec, fireControls) {
   const events = {
     cannonFired: false,
+    cannonHeavy: ac.aircraftId === 'a12',
     missileFired: false,
     lockAcquired: false,
     hit: false,
     kill: false,
+    missileHit: false,
     flakNear: false,
   };
 
@@ -197,6 +258,15 @@ export function stepCombat(combat, ac, mission, dt, timeSec, fireControls) {
   combat.missileCooldown = Math.max(0, combat.missileCooldown - dt);
   combat.muzzleFlashTimer = Math.max(0, combat.muzzleFlashTimer - dt);
   combat.hitMarkerTimer = Math.max(0, combat.hitMarkerTimer - dt);
+  combat.lastHitTimer = Math.max(0, combat.lastHitTimer - dt);
+  combat.cameraKick = Math.max(0, combat.cameraKick - dt * 2.8);
+
+  for (const f of combat.enemyFighters) {
+    if (f.hitFlashTimer > 0) f.hitFlashTimer = Math.max(0, f.hitFlashTimer - dt);
+  }
+  for (const s of combat.enemyShips) {
+    if (s.hitFlashTimer > 0) s.hitFlashTimer = Math.max(0, s.hitFlashTimer - dt);
+  }
 
   // 1. Update patrolling AI enemy fighter jets
   for (const f of combat.enemyFighters) {
@@ -352,22 +422,26 @@ export function stepCombat(combat, ac, mission, dt, timeSec, fireControls) {
 
     let hitSomething = false;
     if (!b.hostile) {
+      // A-12 IRONHAWK packs a heavy 30mm GAU-8 rotary cannon (1.55x damage vs armored ships & jets!)
+      const cannonDmg = WEAPONS.cannonDamage * (ac.aircraftId === 'a12' ? 1.55 : 1.0);
       for (const f of combat.enemyFighters) {
         if (f.alive && v3Len(v3Sub(b.pos, f.pos)) <= f.radius + 9) {
-          f.hp -= WEAPONS.cannonDamage;
+          f.hp = Math.max(0, f.hp - cannonDmg);
+          f.hitFlashTimer = 0.18;
           hitSomething = true;
           events.hit = true;
-          combat.hitMarkerTimer = 0.22;
           if (f.hp <= 0) {
             f.alive = false;
             mission.killsAir += 1;
             mission.score += 1000;
             mission.bannerText = `${f.callsign} SPLASHED  +1000`;
             mission.bannerTimer = 2.6;
-            spawnExplosion(combat, f.pos, 52, false);
+            spawnExplosion(combat, f.pos, 56, true);
+            recordHitFeedback(combat, ac.pos, f.pos, true, false, false, '+1000 SPLASHED');
             events.kill = true;
           } else {
-            spawnExplosion(combat, b.pos, 16, false);
+            spawnExplosion(combat, b.pos, 18, false);
+            recordHitFeedback(combat, ac.pos, b.pos, false, false, false);
           }
           break;
         }
@@ -375,12 +449,12 @@ export function stepCombat(combat, ac, mission, dt, timeSec, fireControls) {
       if (!hitSomething) {
         for (const s of combat.enemyShips) {
           if (s.alive && v3Len(v3Sub(b.pos, s.pos)) <= s.radius) {
-            s.hp -= WEAPONS.cannonDamage;
+            s.hp = Math.max(0, s.hp - cannonDmg);
+            s.hitFlashTimer = 0.18;
             s.burning = true;
             hitSomething = true;
             events.hit = true;
-            combat.hitMarkerTimer = 0.22;
-            spawnExplosion(combat, b.pos, 20, false);
+            spawnExplosion(combat, b.pos, 22, false);
             if (s.hp <= 0) {
               s.alive = false;
               mission.killsShip += 1;
@@ -388,8 +462,12 @@ export function stepCombat(combat, ac, mission, dt, timeSec, fireControls) {
               mission.score += pts;
               mission.bannerText = `${s.name} DESTROYED  +${pts}`;
               mission.bannerTimer = 3.0;
-              spawnExplosion(combat, [s.pos[0], s.pos[1] + 18, s.pos[2]], s.isCarrier ? 115 : 75, true);
+              const blastPos = [s.pos[0], s.pos[1] + 18, s.pos[2]];
+              spawnExplosion(combat, blastPos, s.isCarrier ? 120 : 78, true);
+              recordHitFeedback(combat, ac.pos, blastPos, true, true, false, `+${pts} SUNK`);
               events.kill = true;
+            } else {
+              recordHitFeedback(combat, ac.pos, b.pos, false, true, false);
             }
             break;
           }
@@ -445,20 +523,23 @@ export function stepCombat(combat, ac, mission, dt, timeSec, fireControls) {
     let exploded = false;
     for (const f of combat.enemyFighters) {
       if (f.alive && v3Len(v3Sub(m.pos, f.pos)) <= f.radius + 18) {
-        f.hp -= WEAPONS.missileDamage;
+        f.hp = Math.max(0, f.hp - WEAPONS.missileDamage);
+        f.hitFlashTimer = 0.22;
         exploded = true;
         events.hit = true;
-        combat.hitMarkerTimer = 0.35;
+        events.missileHit = true;
         if (f.hp <= 0) {
           f.alive = false;
           mission.killsAir += 1;
           mission.score += 1000;
           mission.bannerText = `MISSILE KILL · ${f.callsign}  +1000`;
           mission.bannerTimer = 2.8;
-          spawnExplosion(combat, f.pos, 64, true);
+          spawnExplosion(combat, f.pos, 68, true);
+          recordHitFeedback(combat, ac.pos, f.pos, true, false, true, '+1000 SPLASHED');
           events.kill = true;
         } else {
-          spawnExplosion(combat, m.pos, 38, false);
+          spawnExplosion(combat, m.pos, 42, false);
+          recordHitFeedback(combat, ac.pos, m.pos, false, false, true);
         }
         break;
       }
@@ -466,12 +547,13 @@ export function stepCombat(combat, ac, mission, dt, timeSec, fireControls) {
     if (!exploded) {
       for (const s of combat.enemyShips) {
         if (s.alive && v3Len(v3Sub(m.pos, s.pos)) <= s.radius + 14) {
-          s.hp -= WEAPONS.missileDamage;
+          s.hp = Math.max(0, s.hp - WEAPONS.missileDamage);
+          s.hitFlashTimer = 0.22;
           s.burning = true;
           exploded = true;
           events.hit = true;
-          combat.hitMarkerTimer = 0.35;
-          spawnExplosion(combat, m.pos, 58, true);
+          events.missileHit = true;
+          spawnExplosion(combat, m.pos, 62, true);
           if (s.hp <= 0) {
             s.alive = false;
             mission.killsShip += 1;
@@ -479,8 +561,12 @@ export function stepCombat(combat, ac, mission, dt, timeSec, fireControls) {
             mission.score += pts;
             mission.bannerText = `${s.name} SUNK!  +${pts}`;
             mission.bannerTimer = 3.2;
-            spawnExplosion(combat, [s.pos[0], s.pos[1] + 22, s.pos[2]], s.isCarrier ? 130 : 85, true);
+            const blastPos = [s.pos[0], s.pos[1] + 22, s.pos[2]];
+            spawnExplosion(combat, blastPos, s.isCarrier ? 135 : 88, true);
+            recordHitFeedback(combat, ac.pos, blastPos, true, true, true, `+${pts} SUNK`);
             events.kill = true;
+          } else {
+            recordHitFeedback(combat, ac.pos, m.pos, false, true, true);
           }
           break;
         }
@@ -514,6 +600,22 @@ export function stepCombat(combat, ac, mission, dt, timeSec, fireControls) {
     sp.pos[1] += sp.vel[1] * dt;
     sp.pos[2] += sp.vel[2] * dt;
     if (sp.age >= sp.maxAge) combat.smokePuffs.splice(i, 1);
+  }
+  for (let i = combat.hitSparks.length - 1; i >= 0; i--) {
+    const sk = combat.hitSparks[i];
+    sk.age += dt;
+    sk.vel[0] *= Math.max(0, 1 - 2.6 * dt);
+    sk.vel[1] = sk.vel[1] * Math.max(0, 1 - 2.2 * dt) - 18 * dt;
+    sk.vel[2] *= Math.max(0, 1 - 2.6 * dt);
+    sk.pos[0] += sk.vel[0] * dt;
+    sk.pos[1] += sk.vel[1] * dt;
+    sk.pos[2] += sk.vel[2] * dt;
+    if (sk.age >= sk.maxAge) combat.hitSparks.splice(i, 1);
+  }
+  for (let i = combat.shockwaves.length - 1; i >= 0; i--) {
+    const sw = combat.shockwaves[i];
+    sw.age += dt;
+    if (sw.age >= sw.maxAge) combat.shockwaves.splice(i, 1);
   }
   if (combat.smokePuffs.length > 110) combat.smokePuffs.splice(0, combat.smokePuffs.length - 110);
   if (combat.flakClouds.length > 40) combat.flakClouds.splice(0, combat.flakClouds.length - 40);

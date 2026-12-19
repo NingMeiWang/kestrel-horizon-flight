@@ -122,7 +122,9 @@ export function createAircraftState(aircraftId = 'kf21') {
     // Ground / carrier deck state
     onGround: false,
     wheelBrakes: false,
+    catapultReady: false,
     catapultBoostTimer: 0,
+    autoRetractPending: false,
     crashed: false,
     crashCause: '',
     landed: false,
@@ -145,7 +147,27 @@ export function setAircraftType(ac, aircraftId) {
   ac.spec = spec;
   ac.trailsL = [];
   ac.trailsR = [];
+  // Keep every airframe's tires seated cleanly on CVN-09 deck when switching jets on the catapult!
+  if (ac.onGround && ac.speedMps < 2) {
+    ac.pos[1] = FRIENDLY_CARRIER.elevation + spec.gearHeight;
+    ac.prevPos[1] = ac.pos[1];
+    updateAvionicsTelemetry(ac);
+  }
   return spec;
+}
+
+export function triggerCatapultLaunch(ac) {
+  if (!ac.onGround || ac.crashed) return false;
+  ac.catapultReady = false;
+  ac.catapultBoostTimer = 2.45;
+  ac.autoRetractPending = true;
+  ac.throttle = Math.max(ac.throttle, 1.12);
+  ac.flaps = 1;
+  ac.airbrake = false;
+  ac.wheelBrakes = false;
+  ac.landed = false;
+  ac.stoppedOnRunway = false;
+  return true;
 }
 
 export function cycleAircraftType(ac) {
@@ -155,8 +177,9 @@ export function cycleAircraftType(ac) {
 }
 
 export function resetAircraftState(ac, spawn) {
-  ac.pos = [...spawn.pos];
-  ac.prevPos = [...spawn.pos];
+  const spawnY = spawn.onGround ? FRIENDLY_CARRIER.elevation + ac.spec.gearHeight : spawn.pos[1];
+  ac.pos = [spawn.pos[0], spawnY, spawn.pos[2]];
+  ac.prevPos = [spawn.pos[0], spawnY, spawn.pos[2]];
   ac.quat = quatFromHeadingPitchRoll(spawn.headingDeg, spawn.pitchDeg ?? 0, spawn.rollDeg ?? 0);
   ac.prevQuat = [...ac.quat];
   const fwd = quatRotateVec(ac.quat, [0, 0, -1]);
@@ -184,7 +207,9 @@ export function resetAircraftState(ac, spawn) {
   ac.missileAmmo = WEAPONS.missileAmmoMax;
   ac.onGround = Boolean(spawn.onGround);
   ac.wheelBrakes = false;
-  ac.catapultBoostTimer = spawn.catapult ? 2.1 : 0;
+  ac.catapultReady = Boolean(spawn.catapult && spawn.onGround);
+  ac.catapultBoostTimer = 0;
+  ac.autoRetractPending = false;
   ac.crashed = false;
   ac.crashCause = '';
   ac.landed = false;
@@ -378,7 +403,9 @@ export function stepAircraftPhysics(ac, controls, dt, windVec = [0, 0, 0], turbu
   let thrustMag = spec.maxDryThrust * thrustMul * (0.35 + 0.65 * (rho / spec.airDensity0));
   if (ac.catapultBoostTimer > 0) {
     ac.catapultBoostTimer = Math.max(0, ac.catapultBoostTimer - dt);
-    thrustMag += spec.mass * 38; // Crisp carrier steam catapult surge!
+    // Smooth steam catapult shuttle acceleration down the ~143m bow track (~90 m/s / 175 KT at bow lip!)
+    const shuttleAccel = ac.onGround ? 24.5 : 10.5;
+    thrustMag += spec.mass * shuttleAccel;
   }
 
   const liftMag = qDyn * spec.wingArea * cl;
@@ -525,10 +552,14 @@ export function stepAircraftPhysics(ac, controls, dt, windVec = [0, 0, 0], turbu
       ac.pos[1] = surfaceH + clearance;
       if (ac.vel[1] < 0) ac.vel[1] = 0;
 
-      const curHdg = ac.hdgDeg;
-      const targetPitch = clamp(ac.pitchDeg, -1.5, 11.0);
+      const curHdg = ac.catapultBoostTimer > 0 ? FRIENDLY_CARRIER.headingDeg : ac.hdgDeg;
+      // Gentle automatic bow-lip rotation (+4.5 deg pitch assist as jet reaches x > 152) so catapult takeoff
+      // climbs cleanly off the bow even completely hands-free!
+      const nearBowEdge = ac.catapultBoostTimer > 0 && ac.pos[0] > 150;
+      const minPitch = nearBowEdge ? 4.5 : -1.5;
+      const targetPitch = clamp(Math.max(ac.pitchDeg, minPitch), -1.5, 11.0);
       const leveled = quatFromHeadingPitchRoll(curHdg, targetPitch, 0);
-      ac.quat = quatNorm(lerpQuatFast(ac.quat, leveled, clamp(dt * 6.5, 0, 1)));
+      ac.quat = quatNorm(lerpQuatFast(ac.quat, leveled, clamp(dt * (nearBowEdge ? 9.5 : 6.5), 0, 1)));
 
       // Strong arresting wire deceleration on landing, zero resistance during catapult launch!
       const wireDecel = ac.landed && ac.catapultBoostTimer <= 0 ? 28.0 : 0.25;
@@ -553,13 +584,29 @@ export function stepAircraftPhysics(ac, controls, dt, windVec = [0, 0, 0], turbu
         ac.stoppedOnRunway = true;
       }
 
-      if (liftMag > spec.mass * WORLD.gravity * 1.02 && ac.pitchDeg > 1.8) {
+      if ((liftMag > spec.mass * WORLD.gravity * 1.02 && ac.pitchDeg > 1.8) || (nearBowEdge && ac.pos[0] > 165 && groundSpeed > 65)) {
         ac.onGround = false;
         ac.stoppedOnRunway = false;
+        if (ac.vel[1] < 8.5 && ac.autoRetractPending) ac.vel[1] = 8.5;
       }
     }
   } else {
     ac.onGround = false;
+    // Post-catapult climb safety assist until clear of bow wake, then auto-retract gear & flaps once above 42m ASL!
+    if (ac.autoRetractPending) {
+      if (ac.pos[1] < 42 && ac.vel[1] < 10.5 && controls.pitch >= -0.05) {
+        ac.vel[1] = lerp(ac.vel[1], 12.0, clamp(dt * 6.0, 0, 1));
+        if (ac.pitchDeg < 6.5) {
+          const climbQ = quatFromHeadingPitchRoll(ac.hdgDeg, 6.8, ac.rollDeg * 0.4);
+          ac.quat = quatNorm(lerpQuatFast(ac.quat, climbQ, clamp(dt * 5.5, 0, 1)));
+        }
+      }
+      if (ac.pos[1] >= 42) {
+        ac.gearDown = false;
+        ac.flaps = 0;
+        ac.autoRetractPending = false;
+      }
+    }
   }
 
   // Wingtip contrail ribbons (thicker under high-G turns, braking vortices, or afterburner!)

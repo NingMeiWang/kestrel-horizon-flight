@@ -1,5 +1,6 @@
-// Kestrel Horizon V3 — Three.js Naval Air Combat main loop with 60Hz fixed physics +
-// 144Hz/240Hz sub-frame pose interpolation, live LMB/RMB weapons, and zero-conflict controls.
+// Kestrel Horizon V4 — Three.js Naval Air Combat main loop with 60Hz fixed physics,
+// 144Hz/240Hz sub-frame pose interpolation, real CVN-09 steam catapult takeoff,
+// live LMB/RMB weapons with visceral hit/kill feedback, and 4-layer procedural WebAudio.
 
 import { CAMERA_MODES, SIM_STEP } from './config.js';
 import { clamp, quatSlerp, v3Lerp } from './math3d.js';
@@ -10,6 +11,7 @@ import {
   resetAircraftState,
   setAircraftType,
   stepAircraftPhysics,
+  triggerCatapultLaunch,
 } from './aerodynamics.js';
 import { createMissionState, MISSION_DEFS, stepMission } from './missions.js';
 import { createCombatState, stepCombat } from './combat.js';
@@ -26,6 +28,7 @@ const statusEl = document.getElementById('status');
 const quickControls = document.getElementById('quick-controls');
 const launchBanner = document.getElementById('launch-banner');
 const launchDesc = document.getElementById('launch-desc');
+const btnLaunch = document.getElementById('btn-launch');
 const debriefCard = document.getElementById('debrief-card');
 const debriefKicker = document.getElementById('debrief-kicker');
 const debriefGrade = document.getElementById('debrief-grade');
@@ -73,8 +76,19 @@ function syncQuickButtons() {
   for (const btn of quickControls.querySelectorAll('[data-mission]')) {
     btn.classList.toggle('active', btn.dataset.mission === mission.def.id);
   }
+  for (const btn of document.querySelectorAll('[data-brief-mission]')) {
+    btn.classList.toggle('active', btn.dataset.briefMission === mission.def.id);
+  }
   for (const btn of document.querySelectorAll('[data-aircraft]')) {
     btn.classList.toggle('active', btn.dataset.aircraft === aircraft.aircraftId);
+  }
+  if (btnLaunch) {
+    btnLaunch.textContent =
+      mission.def.id === 'carrier-scramble'
+        ? '弹射起飞 · LAUNCH SORTIE'
+        : mission.def.id === 'fleet-strike'
+          ? '开始轰炸 · LAUNCH STRIKE'
+          : '开始着舰 · START FINAL';
   }
   const camBtn = document.getElementById('btn-cam');
   if (camBtn) camBtn.textContent = camera.mode === CAMERA_MODES.COCKPIT ? 'C · Chase' : 'C · Cockpit';
@@ -92,6 +106,22 @@ function syncQuickButtons() {
   }
   const muteBtn = document.getElementById('btn-mute');
   if (muteBtn) muteBtn.textContent = audio.muted ? 'U · Muted' : 'U · Audio';
+}
+
+function fireCatapultIfReady() {
+  if (aircraft.catapultReady && triggerCatapultLaunch(aircraft)) {
+    audio.playCatapultLaunch();
+    mission.bannerText = 'CATAPULT SHOT · PULL UP & ENGAGE BANDITS!';
+    mission.bannerTimer = 2.8;
+    syncQuickButtons();
+  }
+}
+
+function dismissBriefingAndLaunch() {
+  if (!awaitingLaunch || shotMode) return;
+  awaitingLaunch = false;
+  launchBanner.classList.add('hidden');
+  fireCatapultIfReady();
 }
 
 function renderDebriefCard() {
@@ -123,11 +153,11 @@ function loadMission(missionId, startInCockpit = false, dismissLaunch = true) {
   resetAircraftState(aircraft, mission.def.spawn);
   camera.mode = startInCockpit ? CAMERA_MODES.COCKPIT : CAMERA_MODES.CHASE;
   snapCameraToAircraft(camera, aircraft);
+  if (launchDesc) launchDesc.textContent = mission.def.subtitle;
   if (dismissLaunch) {
     awaitingLaunch = false;
     launchBanner.classList.add('hidden');
-  } else {
-    launchDesc.textContent = mission.def.subtitle;
+    fireCatapultIfReady();
   }
   debriefCard.classList.add('hidden');
   syncQuickButtons();
@@ -138,8 +168,7 @@ const input = new FlightInput(glCanvas, {
   onUserInteract() {
     audio.unlock();
     if (awaitingLaunch && !shotMode) {
-      awaitingLaunch = false;
-      launchBanner.classList.add('hidden');
+      dismissBriefingAndLaunch();
     }
   },
   onToggleCamera() {
@@ -150,11 +179,13 @@ const input = new FlightInput(glCanvas, {
   },
   onToggleGear() {
     aircraft.gearDown = !aircraft.gearDown;
+    aircraft.autoRetractPending = false;
     audio.playSwitchClick();
     syncQuickButtons();
   },
   onCycleFlaps() {
     aircraft.flaps = (aircraft.flaps + 1) % 3;
+    aircraft.autoRetractPending = false;
     audio.playSwitchClick();
     syncQuickButtons();
   },
@@ -193,6 +224,14 @@ for (const btn of quickControls.querySelectorAll('[data-mission]')) {
     loadMission(id, id === 'carrier-recovery', true);
   });
 }
+for (const btn of document.querySelectorAll('[data-brief-mission]')) {
+  btn.addEventListener('click', () => {
+    audio.unlock();
+    const id = btn.dataset.briefMission;
+    loadMission(id, id === 'carrier-recovery', false);
+    audio.playSwitchClick();
+  });
+}
 for (const btn of document.querySelectorAll('[data-aircraft]')) {
   btn.addEventListener('click', () => {
     audio.unlock();
@@ -211,11 +250,12 @@ document.getElementById('btn-yoke').addEventListener('click', () => {
   syncQuickButtons();
 });
 document.getElementById('btn-mute').addEventListener('click', () => input.callbacks.onToggleMute());
-document.getElementById('btn-launch').addEventListener('click', () => {
-  audio.unlock();
-  awaitingLaunch = false;
-  launchBanner.classList.add('hidden');
-});
+if (btnLaunch) {
+  btnLaunch.addEventListener('click', () => {
+    audio.unlock();
+    dismissBriefingAndLaunch();
+  });
+}
 document.getElementById('btn-launch-cockpit').addEventListener('click', () => {
   audio.unlock();
   loadMission('carrier-recovery', true, true);
@@ -234,7 +274,7 @@ document.getElementById('btn-next').addEventListener('click', () => {
 window.addEventListener('resize', () => {
   const aspect = syncCanvasSizes();
   if (shotMode) {
-    updateCamera(camera, aircraft, SIM_STEP, aspect, simTime, aircraft.pos, aircraft.quat);
+    updateCamera(camera, aircraft, SIM_STEP, aspect, simTime, aircraft.pos, aircraft.quat, combat);
     renderer.render(camera, aircraft, mission, combat, simTime, aircraft.pos, aircraft.quat);
     hud.render(camera, aircraft, mission, combat, input, simTime, false);
   }
@@ -262,6 +302,23 @@ if (shotMode) {
   loadMission('carrier-scramble', false, false);
   launchBanner.classList.remove('hidden');
 
+  // Expose minimal read-only state hook for automated live playtest verification
+  window.__KESTREL_DEBUG__ = () => ({
+    missionId: mission.def.id,
+    aircraftId: aircraft.aircraftId,
+    awaitingLaunch,
+    onGround: aircraft.onGround,
+    catapultReady: aircraft.catapultReady,
+    catapultBoostTimer: aircraft.catapultBoostTimer,
+    pos: [...aircraft.pos],
+    iasKt: aircraft.iasKt,
+    gearDown: aircraft.gearDown,
+    flaps: aircraft.flaps,
+    crashed: aircraft.crashed,
+    hitSparks: combat.hitSparks.length,
+    shockwaves: combat.shockwaves.length,
+  });
+
   function frame(nowMs) {
     const dtRaw = lastFrameMs ? Math.min(0.05, (nowMs - lastFrameMs) / 1000) : SIM_STEP;
     lastFrameMs = nowMs;
@@ -273,15 +330,28 @@ if (shotMode) {
       simTime += SIM_STEP;
 
       if (awaitingLaunch) {
-        const autoCtrl = {
-          pitch: -aircraft.pitchDeg * 0.04,
-          roll: -aircraft.rollDeg * 0.04,
-          yaw: 0,
-          throttleDelta: 0,
-          throttleStep: 0,
-          wheelBrakes: false,
-        };
-        stepAircraftPhysics(aircraft, autoCtrl, SIM_STEP, [0, 0, 0], 0);
+        // Hold aircraft stationary on CVN-09 Catapult #1 (or level preview without fuel burn) while briefing is open!
+        if (!aircraft.onGround) {
+          const savedFuel = aircraft.fuel;
+          const autoCtrl = {
+            pitch: -aircraft.pitchDeg * 0.04,
+            roll: -aircraft.rollDeg * 0.04,
+            yaw: 0,
+            throttleDelta: 0,
+            throttleStep: 0,
+            wheelBrakes: false,
+          };
+          stepAircraftPhysics(aircraft, autoCtrl, SIM_STEP, [0, 0, 0], 0);
+          aircraft.fuel = savedFuel;
+        } else {
+          aircraft.prevPos[0] = aircraft.pos[0];
+          aircraft.prevPos[1] = aircraft.pos[1];
+          aircraft.prevPos[2] = aircraft.pos[2];
+          aircraft.prevQuat[0] = aircraft.quat[0];
+          aircraft.prevQuat[1] = aircraft.quat[1];
+          aircraft.prevQuat[2] = aircraft.quat[2];
+          aircraft.prevQuat[3] = aircraft.quat[3];
+        }
         stepCombat(combat, aircraft, mission, SIM_STEP, simTime, { fireCannon: false, fireMissile: false });
       } else {
         const mouseAimCmd =
@@ -291,24 +361,36 @@ if (shotMode) {
         const controls = input.sampleControls(mouseAimCmd);
         const prevLanded = aircraft.landed;
         const prevCrashed = aircraft.crashed;
+        const prevGear = aircraft.gearDown;
+        const prevFlaps = aircraft.flaps;
+
         stepAircraftPhysics(aircraft, controls, SIM_STEP, mission.def.wind, mission.def.turbulence);
+        if (prevGear !== aircraft.gearDown || prevFlaps !== aircraft.flaps) {
+          syncQuickButtons();
+        }
+
         const cEvt = stepCombat(combat, aircraft, mission, SIM_STEP, simTime, controls);
-        if (cEvt.cannonFired) audio.playCannonShot();
+        if (cEvt.cannonFired) audio.playCannonShot(cEvt.cannonHeavy);
         if (cEvt.missileFired) audio.playMissileLaunch();
         if (cEvt.lockAcquired) audio.playLockTone();
-        if (cEvt.kill) audio.playExplosion(true);
-        else if (cEvt.hit) audio.playExplosion(false);
+        if (cEvt.kill) {
+          audio.playHitConfirm(true, cEvt.missileHit);
+          audio.playExplosion(true);
+        } else if (cEvt.hit) {
+          audio.playHitConfirm(false, cEvt.missileHit);
+          audio.playExplosion(false);
+        }
 
         const mEvt = stepMission(mission, aircraft, combat, SIM_STEP);
         if (mEvt?.event === 'ring') audio.playRingChime();
-        if (!prevLanded && aircraft.landed) audio.playTouchdown();
+        if (!prevLanded && aircraft.landed) audio.playTouchdown(aircraft.wireNumber || 3);
         if (!prevCrashed && aircraft.crashed) audio.playCrash();
         if (mission.debrief && debriefCard.classList.contains('hidden')) {
           renderDebriefCard();
           if (aircraft.stoppedOnRunway) {
             camera.mode = CAMERA_MODES.ORBIT;
-            camera.orbitYaw = 2.38;
-            camera.orbitPitch = 0.16;
+            camera.orbitYaw = 2.44;
+            camera.orbitPitch = 0.14;
           }
         }
       }
@@ -317,12 +399,12 @@ if (shotMode) {
       }
     }
 
-    // Sub-frame interpolation for silky 144Hz/240Hz displays!
+    // Sub-frame interpolation for silky 144Hz/240Hz displays
     const alpha = clamp(accumulator / SIM_STEP, 0, 1);
     v3Lerp(aircraft.prevPos, aircraft.pos, alpha, renderPos);
     quatSlerp(aircraft.prevQuat, aircraft.quat, alpha, renderQuat);
 
-    updateCamera(camera, aircraft, dtRaw, cachedAspect, simTime, renderPos, renderQuat);
+    updateCamera(camera, aircraft, dtRaw, cachedAspect, simTime, renderPos, renderQuat, combat);
     renderer.render(camera, aircraft, mission, combat, simTime, renderPos, renderQuat);
     hud.render(camera, aircraft, mission, combat, input, simTime, !awaitingLaunch && !mission.debrief);
     audio.update(aircraft);

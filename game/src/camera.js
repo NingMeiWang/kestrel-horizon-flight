@@ -81,7 +81,7 @@ export function snapCameraToAircraft(cam, ac) {
   updateCamera(cam, ac, 1 / 60, 16 / 9, 0, ac.pos, ac.quat);
 }
 
-export function updateCamera(cam, ac, dt, aspect, timeSec = 0, renderPos = ac.pos, renderQuat = ac.quat) {
+export function updateCamera(cam, ac, dt, aspect, timeSec = 0, renderPos = ac.pos, renderQuat = ac.quat, combat = null) {
   const safeDt = clamp(dt, 0.0001, 0.08);
   const fwd = quatRotateVec(renderQuat, [0, 0, -1]);
   const up = quatRotateVec(renderQuat, [0, 1, 0]);
@@ -140,12 +140,16 @@ export function updateCamera(cam, ac, dt, aspect, timeSec = 0, renderPos = ac.po
     desiredFov = 56 + speedFactor * 8.5 + (ac.afterburnerActive ? 4.2 : 0) - ac.brakePos * 3.5;
   }
 
-  // Tactile airframe vibration under afterburner, high-G, stall, or speedbrake buffet
+  // Tactile airframe vibration under afterburner, high-G, stall, speedbrake buffet, catapult surge & nearby explosions!
+  const kickShake = combat?.cameraKick ? combat.cameraKick * 0.42 : 0;
+  const catShake = ac.catapultBoostTimer > 0 && ac.onGround ? 0.11 : 0;
   const shakeMag =
     (ac.stallWarning ? 0.14 : 0) +
     (ac.afterburnerActive && cam.mode === CAMERA_MODES.CHASE ? 0.048 : 0) +
     (ac.brakePos > 0.5 && ac.iasKt > 140 ? 0.036 : 0) +
-    (ac.overGWarning ? 0.12 : 0);
+    (ac.overGWarning ? 0.12 : 0) +
+    catShake +
+    kickShake;
   if (shakeMag > 0 && cam.mode !== CAMERA_MODES.ORBIT) {
     desiredPos[0] += Math.sin(timeSec * 53) * shakeMag;
     desiredPos[1] += Math.cos(timeSec * 67) * shakeMag;

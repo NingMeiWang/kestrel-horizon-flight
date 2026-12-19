@@ -14,13 +14,13 @@
 
     <!-- Compact tactical selector for missions, 3 combat jets, and avionics toggles -->
     <div id="quick-controls" class="hud-bar" role="toolbar" aria-label="Flight Controls">
-      <button id="btn-m1" class="chip active" data-mission="carrier-scramble">1 · Scramble</button>
-      <button id="btn-m2" class="chip" data-mission="fleet-strike">2 · Strike CV-77</button>
-      <button id="btn-m3" class="chip" data-mission="carrier-recovery">3 · Carrier Trap</button>
+      <button id="btn-m1" class="chip active" data-mission="carrier-scramble">1 · 起飞空战 Takeoff</button>
+      <button id="btn-m2" class="chip" data-mission="fleet-strike">2 · 轰炸航母 Strike CV-77</button>
+      <button id="btn-m3" class="chip" data-mission="carrier-recovery">3 · 航母降落 Landing</button>
       <span class="sep"></span>
-      <button id="btn-ac-kf21" class="chip active" data-aircraft="kf21">KF-21 Stealth</button>
-      <button id="btn-ac-vx14" class="chip" data-aircraft="vx14">VX-14 Canard</button>
-      <button id="btn-ac-a12" class="chip" data-aircraft="a12">A-12 Striker</button>
+      <button id="btn-ac-kf21" class="chip active" data-aircraft="kf21">KF-21 隐身制空</button>
+      <button id="btn-ac-vx14" class="chip" data-aircraft="vx14">VX-14 鸭翼狗斗</button>
+      <button id="btn-ac-a12" class="chip" data-aircraft="a12">A-12 重甲对舰</button>
       <span class="sep"></span>
       <button id="btn-cam" class="chip">C · Cockpit</button>
       <button id="btn-gear" class="chip">G · Gear</button>
@@ -33,25 +33,53 @@
     <div id="launch-banner" class="overlay-card hidden" role="dialog" aria-label="Mission Briefing">
       <div class="kicker">CARRIER AIR WING 09 · PACIFIC NAVAL THEATER</div>
       <h1>KESTREL HORIZON</h1>
-      <p id="launch-desc">Intercept hostile delta fighters over the strike group, punch through enemy AA flak to sink CV-77 IRONCLAD, or catch Wire 3 on CVN-09 VANGUARD.</p>
-      <div class="jet-picker" role="group" aria-label="Select Fighter Aircraft">
-        <button class="jet-btn active" data-aircraft="kf21"><b>KF-21 VANGUARD</b><span>Stealth Air-Superiority</span></button>
-        <button class="jet-btn" data-aircraft="vx14"><b>VX-14 KESTREL</b><span>Canard Delta Interceptor</span></button>
-        <button class="jet-btn" data-aircraft="a12"><b>A-12 IRONHAWK</b><span>Twin-Turbine Striker</span></button>
+      <p id="launch-desc">从 CVN-09 航母甲板蒸汽弹射起飞，拦截并击落全部来袭敌机！随时可按 G 放起落架返航着舰。</p>
+
+      <div class="picker-label">SELECT MISSION · 选择出击任务</div>
+      <div class="mission-picker" role="group" aria-label="Select Mission">
+        <button class="mission-btn active" data-brief-mission="carrier-scramble">
+          <b>1 · 起飞空战</b>
+          <span>航母甲板弹射起飞 · 拦截击落4架敌机</span>
+        </button>
+        <button class="mission-btn" data-brief-mission="fleet-strike">
+          <b>2 · 轰炸航母</b>
+          <span>突破防空炮火 · 击沉敌舰队旗舰 CV-77</span>
+        </button>
+        <button class="mission-btn" data-brief-mission="carrier-recovery">
+          <b>3 · 航母降落</b>
+          <span>3D座舱下滑道进近 · 挂钩3号阻拦索着舰</span>
+        </button>
       </div>
+
+      <div class="picker-label">SELECT AIRFRAME · 选择舰载战机</div>
+      <div class="jet-picker" role="group" aria-label="Select Fighter Aircraft">
+        <button class="jet-btn active" data-aircraft="kf21">
+          <b>KF-21 VANGUARD</b>
+          <span>隐身制空 · 极速均衡 (适合任务1空战)</span>
+        </button>
+        <button class="jet-btn" data-aircraft="vx14">
+          <b>VX-14 KESTREL</b>
+          <span>鸭翼截击 · 9.2G超机动 (近距狗斗王)</span>
+        </button>
+        <button class="jet-btn" data-aircraft="a12">
+          <b>A-12 IRONHAWK</b>
+          <span>重甲攻击 · 对舰重炮+耐着舰 (轰炸/降落)</span>
+        </button>
+      </div>
+
       <div class="key-grid">
-        <span><b>LMB / SPACE</b> 20mm Rotary Cannon</span>
-        <span><b>RMB</b> Lock-On Homing Missile</span>
-        <span><b>MOUSE / WASD</b> Aim &amp; Manual Override</span>
-        <span><b>SHIFT / X · WHEEL</b> Mach Boost &amp; Brake</span>
-        <span><b>Q / E · B</b> Rudder &amp; Dorsal Airbrake</span>
-        <span><b>V / C</b> Switch Jet · 3D Cockpit</span>
-        <span><b>G / F</b> Landing Gear &amp; Flaps</span>
-        <span><b>1 · 2 · 3 / M</b> Missions · Mouse-Aim</span>
+        <span><b>LMB / SPACE</b> 机炮扫射 (A-12为30mm重炮)</span>
+        <span><b>RMB</b> 锁定发射追踪导弹 (FOX-2)</span>
+        <span><b>MOUSE / WASD</b> 鼠标指向飞行 / 键盘手动</span>
+        <span><b>SHIFT / X · 滚轮</b> 加力加速 / 减速</span>
+        <span><b>Q / E · B</b> 方向舵 · 机背减速板</span>
+        <span><b>V / C</b> 切换战机 · 3D座舱视角</span>
+        <span><b>G / F</b> 起落架 · 襟翼 (着舰必放!)</span>
+        <span><b>1 · 2 · 3 / R</b> 切换任务 · 重新开始</span>
       </div>
       <div class="actions">
-        <button id="btn-launch" class="primary">LAUNCH SORTIE</button>
-        <button id="btn-launch-cockpit" class="secondary">CARRIER FINAL (COCKPIT)</button>
+        <button id="btn-launch" class="primary">弹射起飞 · LAUNCH SORTIE</button>
+        <button id="btn-launch-cockpit" class="secondary">航母降落 · CARRIER FINAL</button>
       </div>
     </div>
 

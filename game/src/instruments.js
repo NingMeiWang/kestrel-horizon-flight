@@ -31,6 +31,7 @@ export class AvionicsHUD {
   constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
+    this.isShotMode = typeof window !== 'undefined' && window.location.search.includes('shot=');
   }
 
   resize(width, height) {
@@ -83,6 +84,7 @@ export class AvionicsHUD {
     if (isCockpit) {
       this.drawCollimatedCockpitHud(ctx, W, H, camera, ac, mission, combat, navBearingDeg, inputState, showMouseReticle);
       this.drawTopTelemetry(ctx, W, ac, mission, combat, camera.mode, true);
+      if (!this.isShotMode) this.drawLiveObjectiveBar(ctx, W, H, ac, mission, combat, true);
       this.drawAlertsAndBanner(ctx, W, H, ac, mission, combat, timeSec, true);
       return;
     }
@@ -101,8 +103,11 @@ export class AvionicsHUD {
       this.drawAltitudeTape(ctx, W, H, ac);
     }
 
-    // Top tactical telemetry
+    // Top tactical telemetry & live mission objective / carrier landing director
     this.drawTopTelemetry(ctx, W, ac, mission, combat, camera.mode, false);
+    if (!this.isShotMode && !isOrbit) {
+      this.drawLiveObjectiveBar(ctx, W, H, ac, mission, combat, false);
+    }
 
     // Hairline transparent corner MFDs (Bottom-Left Radar, Bottom-Right Aircraft / MSL Schematic)
     this.drawNavalRadarMfd(ctx, 20, H - 148, 130, ac, combat, timeSec);
@@ -436,16 +441,25 @@ export class AvionicsHUD {
     const hasNearbyLabel = (px, py, minDist = 85) =>
       drawnLabels.some((pt) => Math.hypot(pt.x - px, pt.y - py) < minDist);
 
-    const drawEnemyMarker = (id, name, pos, vel, isShip, activeLock) => {
+    const drawEnemyMarker = (id, name, pos, vel, isShip, activeLock, hp, maxHp, hitFlashTimer) => {
       const p = projectPoint(pos, camera.viewProj, W, H);
       const dist = v3Len(v3Sub(pos, ac.pos));
       const distStr = dist < 950 ? `${Math.round(dist)}M` : `${(dist * METERS_TO_NM).toFixed(1)}NM`;
-      const col = activeLock && isLocked ? HUD_LOCK_CORAL : activeLock ? HUD_AMBER : isShip ? 'rgba(255, 144, 78, 0.86)' : 'rgba(78, 255, 140, 0.82)';
+      const flashing = hitFlashTimer > 0.01;
+      const col = flashing
+        ? '#fff6cc'
+        : activeLock && isLocked
+          ? HUD_LOCK_CORAL
+          : activeLock
+            ? HUD_AMBER
+            : isShip
+              ? 'rgba(255, 144, 78, 0.86)'
+              : 'rgba(78, 255, 140, 0.82)';
 
       if (p.inFront && p.x > 64 && p.x < W - 64 && p.y > 58 && p.y < H - 154) {
         ctx.strokeStyle = col;
         const sz = activeLock ? 15 : isShip ? 9 : 8;
-        ctx.lineWidth = activeLock ? 1.9 : 1.35;
+        ctx.lineWidth = flashing ? 2.6 : activeLock ? 1.9 : 1.35;
 
         ctx.beginPath();
         ctx.moveTo(p.x, p.y - sz);
@@ -454,6 +468,19 @@ export class AvionicsHUD {
         ctx.lineTo(p.x - sz, p.y);
         ctx.closePath();
         ctx.stroke();
+
+        // Sleek Live Target Hull HP Bar directly beneath locked or damaged enemy targets!
+        const hpRatio = maxHp > 0 ? clamp(hp / maxHp, 0, 1) : 1;
+        if (activeLock || hpRatio < 0.99) {
+          const barW = isShip ? 52 : 34;
+          const barH = isShip ? 5 : 4;
+          const barX = p.x - barW * 0.5;
+          const barY = p.y + (activeLock ? sz + 26 : sz + 6);
+          ctx.fillStyle = 'rgba(2, 10, 6, 0.78)';
+          ctx.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
+          ctx.fillStyle = flashing ? '#ffffff' : hpRatio < 0.35 ? HUD_RED : hpRatio < 0.68 ? HUD_AMBER : HUD_GREEN;
+          ctx.fillRect(barX, barY, barW * hpRatio, barH);
+        }
 
         if (activeLock) {
           const b = sz + 6 + (isLocked ? Math.sin(timeSec * 14) * 1.6 : 0);
@@ -507,16 +534,16 @@ export class AvionicsHUD {
 
     if (combat && mission.def.mode !== 'recovery') {
       for (const f of combat.enemyFighters) {
-        if (f.alive && f.id === lockedId) drawEnemyMarker(f.id, f.callsign, f.pos, f.vel, false, true);
+        if (f.alive && f.id === lockedId) drawEnemyMarker(f.id, f.callsign, f.pos, f.vel, false, true, f.hp, f.maxHp, f.hitFlashTimer);
       }
       for (const s of combat.enemyShips) {
-        if (s.alive && s.id === lockedId) drawEnemyMarker(s.id, s.name, [s.pos[0], s.pos[1] + 16, s.pos[2]], null, true, true);
+        if (s.alive && s.id === lockedId) drawEnemyMarker(s.id, s.name, [s.pos[0], s.pos[1] + 16, s.pos[2]], null, true, true, s.hp, s.maxHp, s.hitFlashTimer);
       }
       for (const f of combat.enemyFighters) {
-        if (f.alive && f.id !== lockedId) drawEnemyMarker(f.id, f.callsign, f.pos, f.vel, false, false);
+        if (f.alive && f.id !== lockedId) drawEnemyMarker(f.id, f.callsign, f.pos, f.vel, false, false, f.hp, f.maxHp, f.hitFlashTimer);
       }
       for (const s of combat.enemyShips) {
-        if (s.alive && s.id !== lockedId) drawEnemyMarker(s.id, s.name, [s.pos[0], s.pos[1] + 16, s.pos[2]], null, true, false);
+        if (s.alive && s.id !== lockedId) drawEnemyMarker(s.id, s.name, [s.pos[0], s.pos[1] + 16, s.pos[2]], null, true, false, s.hp, s.maxHp, s.hitFlashTimer);
       }
     }
 
@@ -545,17 +572,74 @@ export class AvionicsHUD {
       }
     }
 
+    // Visceral Animated Target-Projected Hit-Marker X & Kill Diamond + Score Pop!
+    if (combat && combat.lastHitTimer > 0 && combat.lastHitTargetPos) {
+      const hp = projectPoint(combat.lastHitTargetPos, camera.viewProj, W, H);
+      if (hp.inFront && hp.x > 30 && hp.x < W - 30 && hp.y > 30 && hp.y < H - 30) {
+        const isKill = Boolean(combat.lastHitWasKill);
+        const maxDur = isKill ? 1.15 : 0.34;
+        const frac = clamp(combat.lastHitTimer / maxDur, 0, 1); // 1 -> 0
+        const snap = 1 - frac;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(frac * 1.4, 0, 1);
+        const inner = (isKill ? 7 : 5) + (1 - snap) * 6;
+        const outer = inner + (isKill ? 15 : 9);
+
+        // Dark keyline X behind bright blades
+        ctx.strokeStyle = HUD_KEYLINE;
+        ctx.lineWidth = isKill ? 5.2 : 4.0;
+        ctx.beginPath();
+        ctx.moveTo(hp.x - outer, hp.y - outer); ctx.lineTo(hp.x - inner, hp.y - inner);
+        ctx.moveTo(hp.x + outer, hp.y - outer); ctx.lineTo(hp.x + inner, hp.y - inner);
+        ctx.moveTo(hp.x - outer, hp.y + outer); ctx.lineTo(hp.x - inner, hp.y + inner);
+        ctx.moveTo(hp.x + outer, hp.y + outer); ctx.lineTo(hp.x + inner, hp.y + inner);
+        ctx.stroke();
+
+        ctx.strokeStyle = isKill ? '#ff4448' : '#fff0a8';
+        ctx.lineWidth = isKill ? 3.0 : 2.2;
+        ctx.stroke();
+
+        if (isKill) {
+          // Expanding gold-crimson kill diamond flash + floating score pop!
+          const dSz = 16 + snap * 36;
+          ctx.strokeStyle = '#ffbe2e';
+          ctx.lineWidth = 2.0;
+          ctx.globalAlpha = clamp(frac * 1.15, 0, 1);
+          ctx.beginPath();
+          ctx.moveTo(hp.x, hp.y - dSz);
+          ctx.lineTo(hp.x + dSz, hp.y);
+          ctx.lineTo(hp.x, hp.y + dSz);
+          ctx.lineTo(hp.x - dSz, hp.y);
+          ctx.closePath();
+          ctx.stroke();
+
+          if (combat.lastHitText) {
+            ctx.font = `bold 13px ${FONT_MONO}`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'bottom';
+            this.drawHudText(ctx, combat.lastHitText, hp.x, hp.y - 22 - snap * 24, '#ffd24c', 2.8);
+          }
+        }
+        ctx.restore();
+      }
+    }
+
+    // Secondary tight micro-tick around center boresight for instant tactile feedback
     if (combat && combat.hitMarkerTimer > 0) {
       const cx = W * 0.5;
       const cy = H * 0.43;
-      ctx.strokeStyle = HUD_LOCK_CORAL;
-      ctx.lineWidth = 2.2;
+      const isKill = Boolean(combat.lastHitWasKill);
+      ctx.save();
+      ctx.strokeStyle = isKill ? HUD_LOCK_CORAL : '#fff0a8';
+      ctx.lineWidth = isKill ? 2.4 : 1.8;
       ctx.beginPath();
-      ctx.moveTo(cx - 11, cy - 11); ctx.lineTo(cx - 4, cy - 4);
-      ctx.moveTo(cx + 11, cy - 11); ctx.lineTo(cx + 4, cy - 4);
-      ctx.moveTo(cx - 11, cy + 11); ctx.lineTo(cx - 4, cy + 4);
-      ctx.moveTo(cx + 11, cy + 11); ctx.lineTo(cx + 4, cy + 4);
+      ctx.moveTo(cx - 10, cy - 10); ctx.lineTo(cx - 4, cy - 4);
+      ctx.moveTo(cx + 10, cy - 10); ctx.lineTo(cx + 4, cy - 4);
+      ctx.moveTo(cx - 10, cy + 10); ctx.lineTo(cx - 4, cy + 4);
+      ctx.moveTo(cx + 10, cy + 10); ctx.lineTo(cx + 4, cy + 4);
       ctx.stroke();
+      ctx.restore();
     }
 
     ctx.restore();
@@ -1085,6 +1169,66 @@ export class AvionicsHUD {
       this.drawHudText(ctx, r.txt, rx + rw, ry + 4, '#eafff2', 1.8);
     }
 
+    ctx.restore();
+  }
+
+  // Live Bilingual Mission Objective Tracker & Carrier Landing Director (shown in live gameplay!)
+  drawLiveObjectiveBar(ctx, W, H, ac, mission, combat, isCockpit = false) {
+    const cx = W * 0.5;
+    const barY = isCockpit ? 40 : 14;
+    const distToCvn = v3Len(v3Sub([FRIENDLY_CARRIER.x, FRIENDLY_CARRIER.elevation, FRIENDLY_CARRIER.z], ac.pos));
+    const landingMode =
+      mission.def.mode === 'recovery' ||
+      (!ac.onGround && ac.gearDown && distToCvn < 2600 && !ac.catapultReady && !ac.autoRetractPending);
+
+    let text = '';
+    let borderCol = HUD_GREEN;
+    let bossHpRatio = null;
+
+    if (ac.catapultReady || (ac.onGround && ac.catapultBoostTimer > 0)) {
+      text = 'OBJ: 航母弹射起飞 — 推加力 [SHIFT] 冲出甲板  //  CATAPULT LAUNCH';
+      borderCol = HUD_AMBER;
+    } else if (landingMode) {
+      const ias = Math.round(ac.iasKt);
+      const speedHint = ias > 160 ? '偏快!按B/X减速' : ias < 120 ? '偏慢!按SHIFT加油' : '速度完美✔';
+      const gearTag = ac.gearDown ? '起落架已放✔' : '按G放起落架!';
+      text = `OBJ: 对准斜角甲板着舰 · 控速 125-155KT (当前 ${ias}KT ${speedHint}) · ${gearTag} · 减速板[B/X]`;
+      borderCol = !ac.gearDown || ias > 175 ? HUD_AMBER : HUD_GREEN;
+    } else if (mission.def.mode === 'strike') {
+      const cv = combat?.enemyShips?.find((s) => s.id === ENEMY_CARRIER.id);
+      const hpPct = cv && cv.alive ? Math.round(clamp(cv.hp / cv.maxHp, 0, 1) * 100) : 0;
+      bossHpRatio = hpPct / 100;
+      text = `OBJ: 击沉敌方旗舰航母 SINK CV-77 IRONCLAD  [ 装甲 ${hpPct}% ]`;
+      borderCol = HUD_LOCK_CORAL;
+    } else {
+      text = `OBJ: 击落来袭敌机 SPLASH BANDITS [ ${mission.killsAir}/${mission.def.enemyFighterCount} ]  (右键导弹 / 左键机炮 · 可按G返航着舰)`;
+      borderCol = HUD_GREEN;
+    }
+
+    ctx.save();
+    ctx.font = `bold 11.5px ${FONT_MONO}`;
+    const textW = ctx.measureText(text).width;
+    const extraBar = bossHpRatio !== null ? 92 : 0;
+    const pillW = Math.min(W - 360, textW + 24 + extraBar);
+    const pillH = 26;
+    const px = cx - pillW * 0.5;
+
+    this.fillBox(ctx, px, barY, pillW, pillH, 2, 'rgba(3, 13, 8, 0.72)', borderCol, 1.25);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    this.drawHudText(ctx, text, px + 11, barY + pillH * 0.5 + 0.5, '#eafff2', 2.0);
+
+    if (bossHpRatio !== null) {
+      const bx = px + pillW - 88;
+      const by = barY + 8;
+      ctx.fillStyle = 'rgba(255, 100, 72, 0.22)';
+      ctx.fillRect(bx, by, 76, 10);
+      ctx.fillStyle = bossHpRatio < 0.35 ? HUD_RED : HUD_LOCK_CORAL;
+      ctx.fillRect(bx, by, 76 * bossHpRatio, 10);
+      ctx.strokeStyle = HUD_LOCK_CORAL;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx, by, 76, 10);
+    }
     ctx.restore();
   }
 

@@ -328,6 +328,42 @@ export class FlightRenderer {
       this.scene.add(mesh);
       return { mesh, geo, mat };
     });
+
+    // 7. 3D Incandescent Armor Hit Sparks (48 glowing golden-white flying streaks)
+    const sparkGeo = new THREE.CylinderGeometry(0.14, 0.04, 1.0, 4);
+    sparkGeo.rotateX(Math.PI * 0.5);
+    this.hitSparkPool = this.makePool(48, () => {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xffea96,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const m = new THREE.Mesh(sparkGeo, mat);
+      m.renderOrder = 7;
+      m.visible = false;
+      this.scene.add(m);
+      return m;
+    });
+
+    // 8. Expanding 3D Impact & Kill Shockwave Rings (12 additive condensation/fire shock rings)
+    const shockGeo = new THREE.RingGeometry(0.76, 1.0, 36);
+    this.shockwavePool = this.makePool(12, () => {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xffd28a,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const m = new THREE.Mesh(shockGeo, mat);
+      m.renderOrder = 7;
+      m.visible = false;
+      this.scene.add(m);
+      return m;
+    });
   }
 
   makePool(count, factory) {
@@ -790,6 +826,49 @@ export class FlightRenderer {
           });
         } else {
           puff.visible = false;
+        }
+      }
+
+      // 3D Flying Incandescent Armor Hit Sparks
+      const sparks = combat.hitSparks ?? [];
+      for (let i = 0; i < this.hitSparkPool.length; i++) {
+        const m = this.hitSparkPool[i];
+        const sk = sparks[i];
+        if (sk) {
+          const t = clamp(sk.age / sk.maxAge, 0, 1);
+          m.visible = true;
+          this._tmpPos.set(sk.pos[0], sk.pos[1], sk.pos[2]);
+          this._tmpLook.set(sk.pos[0] + sk.vel[0], sk.pos[1] + sk.vel[1], sk.pos[2] + sk.vel[2]);
+          m.position.copy(this._tmpPos);
+          m.lookAt(this._tmpLook);
+          const spd = Math.hypot(sk.vel[0], sk.vel[1], sk.vel[2]);
+          m.scale.set(1.2, 1.2, clamp(spd * 0.075, 2.2, 8.5));
+          m.material.opacity = clamp((1 - t) * 0.96, 0, 1);
+        } else {
+          m.visible = false;
+        }
+      }
+
+      // Expanding 3D Impact & Kill Shockwave Rings
+      const waves = combat.shockwaves ?? [];
+      for (let i = 0; i < this.shockwavePool.length; i++) {
+        const m = this.shockwavePool[i];
+        const sw = waves[i];
+        if (sw) {
+          const t = clamp(sw.age / sw.maxAge, 0, 1);
+          const eased = 1 - Math.pow(1 - t, 2.4);
+          const rad = Math.max(2.0, sw.maxRadius * eased);
+          m.visible = true;
+          m.position.set(sw.pos[0], sw.pos[1], sw.pos[2]);
+          if (sw.horizontal) {
+            m.rotation.set(-Math.PI * 0.5, 0, 0);
+          } else {
+            m.lookAt(this.threeCam.position);
+          }
+          m.scale.setScalar(rad);
+          m.material.opacity = clamp((1 - t) * (1 - t) * 0.72, 0, 0.75);
+        } else {
+          m.visible = false;
         }
       }
     }
