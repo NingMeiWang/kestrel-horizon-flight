@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kestrel Horizon — Alpine Fjord Flight Simulator</title>
+  <link rel="stylesheet" href="./styles/hud.css">
+</head>
+<body>
+  <div id="viewport">
+    <canvas id="gl-canvas" aria-label="Kestrel Horizon 3D flight simulation view"></canvas>
+    <canvas id="hud-canvas" aria-hidden="true"></canvas>
+
+    <!-- Subtle interactive flight bar along bottom-left/right when playing -->
+    <div id="quick-controls" class="hud-bar" role="toolbar" aria-label="Flight Controls">
+      <button id="btn-m1" class="chip active" data-mission="alpine-rings">1 · Alpine Rings</button>
+      <button id="btn-m2" class="chip" data-mission="island-approach">2 · Runway Final</button>
+      <button id="btn-m3" class="chip" data-mission="storm-recon">3 · Storm Recon</button>
+      <span class="sep"></span>
+      <button id="btn-cam" class="chip">C · Cockpit</button>
+      <button id="btn-gear" class="chip">G · Gear</button>
+      <button id="btn-flaps" class="chip">F · Flaps</button>
+      <button id="btn-yoke" class="chip">M · Mouse</button>
+      <button id="btn-mute" class="chip">U · Audio</button>
+    </div>
+
+    <!-- Sleek launch banner (shown only on initial load without ?shot=, vanishes on first input) -->
+    <div id="launch-banner" class="overlay-card hidden" role="dialog" aria-label="Mission Briefing">
+      <div class="kicker">KESTREL-7X · NORDIC FJORD FLIGHT SIMULATOR</div>
+      <h1>KESTREL HORIZON</h1>
+      <p id="launch-desc">Thread 10 aerial gates across the sunlit fjord peaks, manage thrust &amp; fuel, or switch to Island Runway Final for a PAPI glideslope landing.</p>
+      <div class="key-grid">
+        <span><b>W/S · A/D</b> Pitch &amp; Roll</span>
+        <span><b>SHIFT / CTRL</b> Throttle &amp; A/B</span>
+        <span><b>Q / E</b> Rudder</span>
+        <span><b>C</b> Chase / 3D Cockpit</span>
+        <span><b>G / F / B</b> Gear · Flaps · Brake</span>
+        <span><b>1 · 2 · 3</b> Switch Mission</span>
+      </div>
+      <div class="actions">
+        <button id="btn-launch" class="primary">FLY MISSION</button>
+        <button id="btn-launch-cockpit" class="secondary">START IN COCKPIT</button>
+      </div>
+    </div>
+
+    <!-- Mission Complete / Landing / Crash Debrief Overlay -->
+    <div id="debrief-card" class="overlay-card debrief hidden" role="dialog" aria-label="Flight Debrief">
+      <div id="debrief-kicker" class="kicker">FLIGHT TELEMETRY DEBRIEF</div>
+      <h2 id="debrief-grade">GREASER LANDING</h2>
+      <p id="debrief-cause" class="cause">TOUCHDOWN ON KESTREL AIRFIELD · CENTERLINE ±1.4m</p>
+      <div class="stats-grid">
+        <div class="stat">
+          <span class="label">TOUCHDOWN RATE</span>
+          <span id="stat-fpm" class="val">-128 FPM</span>
+        </div>
+        <div class="stat">
+          <span class="label">GATES CLEARED</span>
+          <span id="stat-gates" class="val">2 / 2</span>
+        </div>
+        <div class="stat">
+          <span class="label">FUEL REMAINING</span>
+          <span id="stat-fuel" class="val">58%</span>
+        </div>
+        <div class="stat">
+          <span class="label">AIRFRAME HULL</span>
+          <span id="stat-hull" class="val">100%</span>
+        </div>
+        <div class="stat">
+          <span class="label">FLIGHT TIME</span>
+          <span id="stat-time" class="val">01:08</span>
+        </div>
+        <div class="stat highlight">
+          <span class="label">MISSION SCORE</span>
+          <span id="stat-score" class="val">3,980</span>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="btn-retry" class="primary">FLY AGAIN [R]</button>
+        <button id="btn-next" class="secondary">NEXT MISSION</button>
+      </div>
+    </div>
+  </div>
+
+  <p id="status" role="status" aria-live="polite"></p>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
