@@ -1,1312 +1,143 @@
-// Kestrel Horizon V4 — Frameless Razor-Sharp Dark-Keylined Phosphor-Green HUD & Collimated 3D Cockpit HUD.
-// - Chase View: Open vector readout brackets with inward pointer notches, dark keylines for maximum legibility
-//   against bright sunset skies/clouds, decluttered primary-target lock brackets, hairline corner MFDs.
-// - Cockpit View: True collimated green symbology framed strictly inside the 3D hexagonal HUD combiner glass,
-//   omitting redundant 2D corner MFDs (3D cockpit dashboard renders live illuminated dual MFDs + UFC!).
+import * as CF from './config.js';
+import * as M from './math3d.js';
+import {computeCarrierPapi as cPapi} from './aerodynamics.js';
+import {getActiveNavTarget} from './missions.js';
 
-import {
-  CAMERA_MODES,
-  ENEMY_CARRIER,
-  FRIENDLY_CARRIER,
-  FRIENDLY_ESCORTS,
-  METERS_TO_NM,
-} from './config.js';
-import { clamp, degToRad, projectPoint, v3Add, v3Len, v3Scale, v3Sub, wrapAngleDeg } from './math3d.js';
-import { computeCarrierPapi } from './aerodynamics.js';
-import { getActiveNavTarget } from './missions.js';
-
-const FONT_MONO = '"Consolas", "SFMono-Regular", "Menlo", "Liberation Mono", monospace';
-const HUD_GREEN = '#4eff8c';
-const HUD_GREEN_SOFT = 'rgba(78, 255, 140, 0.86)';
-const HUD_AMBER = '#ffbe2e';
-const HUD_RED = '#ff4852';
-const HUD_LOCK_CORAL = '#ff6448';
-const HUD_CYAN = '#52f6ff';
-const HUD_KEYLINE = 'rgba(2, 12, 6, 0.90)';
-const READOUT_BG = 'rgba(3, 14, 8, 0.42)';
-const MFD_BG = 'rgba(3, 14, 9, 0.40)';
-const MFD_BORDER = 'rgba(78, 255, 140, 0.72)';
+const {sin,cos,abs,min,max,round,floor,ceil,hypot,atan2,PI}=Math,TAU=PI*2,G='#4eff8c',AM='#ffbe2e',RD='#ff4852',CR='#ff6448',CY='#52f6ff',W0='#f2fff7',MB='#030e09ad',MD='#4eff8cc2',BX='#030e0890',CD={0:'N',90:'E',180:'S',270:'W'};
+const LF='left',RT='right',TP='top',BT='bottom',CT='center',{clamp:cl,degToRad:dr,projectPoint:prj,v3Add:vA,v3Len:vL,v3Scale:vS,v3Sub:vB,wrapAngleDeg:wD}=M;
+const p2=(n)=>String(n|0).padStart(2,'0'),p3=(n)=>String(n|0).padStart(3,'0'),dm=(d)=>d<950?`${round(d)}M`:`${(d*CF.METERS_TO_NM).toFixed(1)}NM`;
 
 export class AvionicsHUD {
-  constructor(canvas) {
-    this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
-    this.isShotMode = typeof window !== 'undefined' && window.location.search.includes('shot=');
-  }
+  constructor(cv){this.cv=cv;this.c=cv.getContext('2d');this.shot=typeof window!=='undefined'&&location.search.includes('shot=');}
+  resize(w,h){this.cv.width=w;this.cv.height=h;}
 
-  resize(width, height) {
-    if (this.canvas.width !== width || this.canvas.height !== height) {
-      this.canvas.width = width;
-      this.canvas.height = height;
-    }
-  }
+  render(cam,ac,m,cb,inp,t,ret=false,tac=null) {
+    const c=this.c,W=this.cv.width,H=this.cv.height,ck=cam.mode===CF.CAMERA_MODES.COCKPIT,ob=cam.mode===CF.CAMERA_MODES.ORBIT,FC=CF.FRIENDLY_CARRIER,EC=CF.ENEMY_CARRIER;
+    c.clearRect(0,0,W,H);c.lineJoin='round';
+    const bp=()=>c.beginPath(),sf=(f,s,w)=>{f&&(c.fillStyle=f,c.fill());s&&(c.strokeStyle=s,w&&(c.lineWidth=w),c.stroke());};
+    const L=(a,b,x,y,s,w)=>(bp(),c.moveTo(a,b),c.lineTo(x,y),sf(0,s||c.strokeStyle,w));
+    const A=(x,y,r,f,s,w,a=0,b=TAU)=>(bp(),c.arc(x,y,r,a,b),sf(f,s,w));
+    const P=(q,k,f,s,w)=>{bp();for(let i=0;i<q.length;i+=2)c[i?'lineTo':'moveTo'](q[i],q[i+1]);k&&c.closePath();sf(f,s,w);};
+    const D=(x,y,s,f,st,w)=>P([x,y-s,x+s,y,x,y+s,x-s,y],1,f,st,w);
+    const B=(x,y,w,h,f,s,lw=1.25)=>(f&&(c.fillStyle=f,c.fillRect(x,y,w,h)),s&&(c.strokeStyle=s,c.lineWidth=lw,c.strokeRect(x,y,w,h)));
+    const T=(s,x,y,col=G,sz=11,al=CT,bl='middle')=>{c.font=`bold ${sz}px Consolas,monospace`;c.textAlign=al;c.textBaseline=bl;c.strokeStyle='#020c06eb';c.lineWidth=2.2;c.strokeText(s,x,y);c.fillStyle=col;c.fillText(s,x,y);};
+    const clp=(f1,f2)=>{c.save();f1();c.clip();f2();c.restore();},xf=(x,y,r,fn)=>{c.save();c.translate(x,y);c.rotate(r);fn();c.restore();};
+    const {pos,vel,hdgDeg:hd,pitchDeg:pt,rollDeg:rl,iasKt:ia,altFt:af,aglFt:ag,gLoad:gl,fuel:fl,hull:hl,throttle:th,mach:mc,flaps:fp,gearDown:gd}=ac;
+    const nav=getActiveNavTarget(m,cb),brg=wD(atan2(nav.x-pos[0],-(nav.z-pos[2]))*180/PI),flr=tac?.flares??24;
 
-  // Crisp dark-keylined military typography (razor-sharp legibility against bright dusk clouds & sun!)
-  drawHudText(ctx, text, x, y, fillStyle, keyWidth = 2.4) {
-    ctx.save();
-    ctx.lineJoin = 'round';
-    ctx.miterLimit = 2;
-    ctx.strokeStyle = HUD_KEYLINE;
-    ctx.lineWidth = keyWidth;
-    ctx.strokeText(text, x, y);
-    ctx.fillStyle = fillStyle;
-    ctx.fillText(text, x, y);
-    ctx.restore();
-  }
-
-  render(camera, ac, mission, combat, inputState, timeSec, showMouseReticle = false) {
-    const ctx = this.ctx;
-    const W = this.canvas.width;
-    const H = this.canvas.height;
-    ctx.clearRect(0, 0, W, H);
-
-    const isCockpit = camera.mode === CAMERA_MODES.COCKPIT;
-    const isOrbit = camera.mode === CAMERA_MODES.ORBIT;
-    const navTarget = getActiveNavTarget(mission, combat);
-    const navBearingDeg = wrapAngleDeg((Math.atan2(navTarget.x - ac.pos[0], -(navTarget.z - ac.pos[2])) * 180) / Math.PI);
-
-    // 1. Subtle peripheral Mach speed streaks in high-speed chase flight
-    if (!isOrbit && !isCockpit && ac.speedStreakAlpha > 0.06) {
-      this.drawMachSpeedStreaks(ctx, W, H, ac.speedStreakAlpha, timeSec);
-    }
-
-    // Physiological high-G vignette
-    if (Math.abs(ac.gLoad) > 5.4) {
-      const intensity = clamp((Math.abs(ac.gLoad) - 5.4) / 4.2, 0, 0.42);
-      const grad = ctx.createRadialGradient(W * 0.5, H * 0.5, H * 0.28, W * 0.5, H * 0.5, W * 0.65);
-      grad.addColorStop(0, 'rgba(0,0,0,0)');
-      grad.addColorStop(1, ac.gLoad < 0 ? `rgba(180,20,24,${intensity})` : `rgba(2,6,4,${intensity})`);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, W, H);
-    }
-
-    // 2. Cockpit Collimated Combiner HUD vs Open Chase Combat HUD
-    if (isCockpit) {
-      this.drawCollimatedCockpitHud(ctx, W, H, camera, ac, mission, combat, navBearingDeg, inputState, showMouseReticle);
-      this.drawTopTelemetry(ctx, W, ac, mission, combat, camera.mode, true);
-      if (!this.isShotMode) this.drawLiveObjectiveBar(ctx, W, H, ac, mission, combat, true);
-      this.drawAlertsAndBanner(ctx, W, H, ac, mission, combat, timeSec, true);
-      return;
-    }
-
-    if (!isOrbit) {
-      this.drawPitchLadder(ctx, W, H, ac);
-      this.drawFlightPathVector(ctx, W, H, camera, ac);
-      this.drawCombatTargets(ctx, W, H, camera, ac, mission, combat, navTarget, timeSec);
-      if (showMouseReticle && inputState.mouseYoke && inputState.mouseActive && !ac.onGround) {
-        this.drawMouseAimReticle(ctx, W, H, inputState);
-      }
-
-      // Frameless open vector HUD scales flanking the central sight
-      this.drawHeadingTape(ctx, W, H, ac.hdgDeg, navBearingDeg);
-      this.drawAirspeedTape(ctx, W, H, ac);
-      this.drawAltitudeTape(ctx, W, H, ac);
-    }
-
-    // Top tactical telemetry & live mission objective / carrier landing director
-    this.drawTopTelemetry(ctx, W, ac, mission, combat, camera.mode, false);
-    if (!this.isShotMode && !isOrbit) {
-      this.drawLiveObjectiveBar(ctx, W, H, ac, mission, combat, false);
-    }
-
-    // Hairline transparent corner MFDs (Bottom-Left Radar, Bottom-Right Aircraft / MSL Schematic)
-    this.drawNavalRadarMfd(ctx, 20, H - 148, 130, ac, combat, timeSec);
-    this.drawSystemsMfd(ctx, W - 236, H - 148, 216, 130, ac, mission);
-
-    // Warnings & mission banners
-    this.drawAlertsAndBanner(ctx, W, H, ac, mission, combat, timeSec, false);
-  }
-
-  // ===========================================================================
-  // TRUE COLLIMATED COCKPIT HUD (Framed strictly inside 3D Hexagonal Glass!)
-  // ===========================================================================
-  drawCollimatedCockpitHud(ctx, W, H, camera, ac, mission, combat, navBearingDeg, inputState, showMouseReticle) {
-    const cx = W * 0.5;
-    const cy = H * 0.49;
-    const glassHalfW = Math.min(126, W * 0.098);
-    const glassTop = H * 0.315;
-    const glassBot = H * 0.665;
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(cx - glassHalfW * 0.50, glassTop);
-    ctx.lineTo(cx + glassHalfW * 0.50, glassTop);
-    ctx.lineTo(cx + glassHalfW * 0.96, H * 0.385);
-    ctx.lineTo(cx + glassHalfW * 0.94, H * 0.605);
-    ctx.lineTo(cx + glassHalfW * 0.60, glassBot);
-    ctx.lineTo(cx - glassHalfW * 0.60, glassBot);
-    ctx.lineTo(cx - glassHalfW * 0.94, H * 0.605);
-    ctx.lineTo(cx - glassHalfW * 0.96, H * 0.385);
-    ctx.closePath();
-    ctx.clip();
-
-    ctx.strokeStyle = HUD_GREEN;
-    ctx.fillStyle = HUD_GREEN;
-    ctx.shadowColor = 'rgba(0, 8, 4, 0.95)';
-    ctx.shadowBlur = 3;
-
-    // 1. Compact Collimated Heading Scale near top of hexagonal glass
-    const hdgY = H * 0.365;
-    const hdgW = glassHalfW * 1.12;
-    ctx.lineWidth = 1.3;
-    ctx.beginPath();
-    ctx.moveTo(cx - hdgW * 0.5, hdgY);
-    ctx.lineTo(cx + hdgW * 0.5, hdgY);
-    ctx.stroke();
-
-    const pxPerDegH = 2.6;
-    const startH = Math.floor((ac.hdgDeg - 25) / 5) * 5;
-    const endH = Math.ceil((ac.hdgDeg + 25) / 5) * 5;
-    ctx.font = `bold 10px ${FONT_MONO}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom';
-    for (let d = startH; d <= endH; d += 5) {
-      const tx = cx + (d - ac.hdgDeg) * pxPerDegH;
-      if (Math.abs(tx - cx) > hdgW * 0.48) continue;
-      const wDeg = wrapAngleDeg(d);
-      const major = wDeg % 10 === 0;
-      ctx.lineWidth = major ? 1.45 : 0.95;
-      ctx.beginPath();
-      ctx.moveTo(tx, hdgY - (major ? 7 : 4));
-      ctx.lineTo(tx, hdgY);
-      ctx.stroke();
-      if (major) {
-        this.drawHudText(ctx, String(Math.round(wDeg / 10)).padStart(2, '0'), tx, hdgY - 8, HUD_GREEN, 2.2);
-      }
-    }
-    ctx.beginPath();
-    ctx.moveTo(cx, hdgY + 1);
-    ctx.lineTo(cx - 4, hdgY + 7);
-    ctx.lineTo(cx + 4, hdgY + 7);
-    ctx.closePath();
-    ctx.stroke();
-
-    const bDiff = ((navBearingDeg - ac.hdgDeg + 540) % 360) - 180;
-    const bx = clamp(cx + bDiff * pxPerDegH, cx - hdgW * 0.46, cx + hdgW * 0.46);
-    ctx.fillStyle = HUD_GREEN;
-    ctx.beginPath();
-    ctx.moveTo(bx, hdgY);
-    ctx.lineTo(bx - 3.5, hdgY - 5);
-    ctx.lineTo(bx + 3.5, hdgY - 5);
-    ctx.closePath();
-    ctx.fill();
-
-    // 2. Compact Collimated Pitch Ladder & Horizon Line inside glass center
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(cx - 66, cy - 76, 132, 152);
-    ctx.clip();
-    ctx.translate(cx, cy);
-    ctx.rotate(degToRad(-ac.rollDeg));
-
-    const pxPerDegP = H * 0.0125;
-    ctx.font = `bold 9.5px ${FONT_MONO}`;
-    ctx.textBaseline = 'middle';
-    for (let deg = -20; deg <= 20; deg += 5) {
-      const y = (ac.pitchDeg - deg) * pxPerDegP;
-      if (Math.abs(y) > 74) continue;
-      if (deg === 0) {
-        ctx.lineWidth = 1.6;
-        ctx.setLineDash([]);
-        ctx.beginPath();
-        ctx.moveTo(-58, y); ctx.lineTo(-16, y);
-        ctx.moveTo(16, y); ctx.lineTo(58, y);
-        ctx.stroke();
-      } else {
-        const hw = deg % 10 === 0 ? 32 : 20;
-        const tick = deg > 0 ? 5 : -5;
-        ctx.lineWidth = 1.25;
-        ctx.setLineDash(deg < 0 ? [5, 4] : []);
-        ctx.beginPath();
-        ctx.moveTo(-hw, y); ctx.lineTo(-14, y);
-        ctx.moveTo(-hw, y); ctx.lineTo(-hw, y + tick);
-        ctx.moveTo(14, y); ctx.lineTo(hw, y);
-        ctx.moveTo(hw, y); ctx.lineTo(hw, y + tick);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        if (deg % 10 === 0) {
-          ctx.textAlign = 'right';
-          this.drawHudText(ctx, String(deg), -hw - 4, y, HUD_GREEN, 2.0);
-          ctx.textAlign = 'left';
-          this.drawHudText(ctx, String(deg), hw + 4, y, HUD_GREEN, 2.0);
+    const lad=(cx,cy,hw,hh,ppd,lb)=>{
+      clp(()=>(bp(),c.rect(cx-hw,cy-hh,hw*2,hh*2)),()=>xf(cx,cy,dr(-rl),()=>{
+        for(let d=lb?-40:-20;d<=(lb?40:20);d+=5){
+          const y=(pt-d)*ppd;if(abs(y)>hh+6)continue;
+          const b=d?(d%10?(lb?30:18):(lb?54:30)):(lb?104:54),g=lb?22:14,tk=d>0?5:-5,lw=d?1.35:1.7;
+          c.setLineDash(d<0?[5,4]:[]);L(-b,y,-g,y,G,lw);L(g,y,b,y,G,lw);d&&(L(-b,y,-b,y+tk,G,lw),L(b,y,b,y+tk,G,lw));c.setLineDash([]);
+          lb&&d&&!(d%10)&&(T(`${d}`,-b-6,y,G,11,RT),T(`${d}`,b+6,y,G,11,LF));
         }
-      }
-    }
-    ctx.restore();
-
-    // 3. Velocity Vector (FPV) + Carrier Glideslope E-Bracket aligned to carrier deck aimpoint!
-    if (ac.speedMps > 6) {
-      const velPoint = v3Add(ac.pos, [ac.vel[0] * 12, ac.vel[1] * 12, ac.vel[2] * 12]);
-      const p = projectPoint(velPoint, camera.viewProj, W, H);
-      const fx = p.inFront ? clamp(p.x, cx - 52, cx + 52) : cx;
-      const fy = p.inFront ? clamp(p.y, cy - 52, cy + 56) : cy;
-
-      ctx.strokeStyle = HUD_GREEN;
-      ctx.lineWidth = 1.7;
-      ctx.beginPath();
-      ctx.arc(fx, fy, 5.5, 0, Math.PI * 2);
-      ctx.moveTo(fx - 15, fy); ctx.lineTo(fx - 5.5, fy);
-      ctx.moveTo(fx + 5.5, fy); ctx.lineTo(fx + 15, fy);
-      ctx.moveTo(fx, fy - 5.5); ctx.lineTo(fx, fy - 11);
-      ctx.stroke();
-
-      if (ac.gearDown) {
-        const aoaErr = clamp((ac.alphaDeg - 7.0) * 3.0, -18, 18);
-        const ex = fx - 21;
-        const ey = fy + aoaErr;
-        ctx.lineWidth = 1.35;
-        ctx.beginPath();
-        ctx.moveTo(ex + 5, ey - 10); ctx.lineTo(ex, ey - 10);
-        ctx.lineTo(ex, ey + 10); ctx.lineTo(ex + 5, ey + 10);
-        ctx.moveTo(ex, ey); ctx.lineTo(ex + 5, ey);
-        ctx.stroke();
-      }
-    }
-
-    // 4. Compact Collimated IAS & ALT Readout Brackets tucked safely clear of the 3D combiner stanchions
-    const iasX = cx - glassHalfW * 0.42;
-    const altX = cx + glassHalfW * 0.42;
-    const boxW = 44;
-    const boxH = 20;
-
-    this.drawPointerBracket(ctx, iasX - boxW + 4, cy - boxH * 0.5, boxW, boxH, 'right', READOUT_BG, HUD_GREEN, 1.3);
-    ctx.font = `bold 12.5px ${FONT_MONO}`;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
-    this.drawHudText(ctx, String(Math.round(ac.iasKt)), iasX - 4, cy + 0.5, '#eafff2', 2.2);
-
-    ctx.font = `bold 9px ${FONT_MONO}`;
-    this.drawHudText(ctx, `α ${ac.alphaDeg.toFixed(1)}`, iasX - 2, cy + 20, HUD_GREEN, 2.0);
-    this.drawHudText(ctx, `M${ac.mach.toFixed(2)}`, iasX - 2, cy - 20, HUD_GREEN, 2.0);
-
-    this.drawPointerBracket(ctx, altX - 4, cy - boxH * 0.5, boxW, boxH, 'left', READOUT_BG, HUD_GREEN, 1.3);
-    ctx.font = `bold 12.5px ${FONT_MONO}`;
-    ctx.textAlign = 'left';
-    this.drawHudText(ctx, String(Math.round(ac.altFt)), altX + 4, cy + 0.5, '#eafff2', 2.2);
-
-    ctx.font = `bold 9px ${FONT_MONO}`;
-    this.drawHudText(ctx, `R${Math.round(ac.aglFt)}`, altX + 2, cy + 20, HUD_GREEN, 2.0);
-    this.drawHudText(ctx, `${ac.gLoad.toFixed(1)}G`, altX + 2, cy - 20, HUD_GREEN, 2.0);
-
-    // 5. Lower-glass ILS / Gear & Carrier Status Bar
-    ctx.font = `bold 9.5px ${FONT_MONO}`;
-    ctx.textAlign = 'center';
-    const cfgLine = ac.gearDown ? `LDG · FLP ${ac.flaps} · HOOK DN` : `NAV · N1 ${Math.round(ac.throttle * 100)}%`;
-    this.drawHudText(ctx, cfgLine, cx, glassBot - 28, HUD_GREEN, 2.2);
-
-    if (showMouseReticle && inputState.mouseYoke && inputState.mouseActive && !ac.onGround) {
-      const mx = clamp((inputState.smoothMouseX * 0.5 + 0.5) * W, cx - glassHalfW * 0.8, cx + glassHalfW * 0.8);
-      const my = clamp((inputState.smoothMouseY * 0.5 + 0.5) * H, glassTop + 14, glassBot - 14);
-      ctx.strokeStyle = HUD_GREEN_SOFT;
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.arc(mx, my, 9, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    ctx.restore();
-  }
-
-  drawMachSpeedStreaks(ctx, W, H, alpha, timeSec) {
-    const cx = W * 0.5;
-    const cy = H * 0.44;
-    ctx.save();
-    ctx.strokeStyle = `rgba(232, 248, 255, ${(alpha * 0.14).toFixed(3)})`;
-    ctx.lineWidth = 1.1;
-    const count = 22;
-    for (let i = 0; i < count; i++) {
-      const ang = (i / count) * Math.PI * 2 + Math.sin(i * 3.1) * 0.08;
-      const phase = (timeSec * 3.6 + i * 0.37) % 1;
-      const r0 = Math.min(W, H) * (0.40 + phase * 0.22);
-      const r1 = r0 + 42 + alpha * 54;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
-      ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  drawPitchLadder(ctx, W, H, ac) {
-    const cx = W * 0.5;
-    const cy = H * 0.43;
-    const pxPerDeg = H * 0.0112;
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(cx - 140, cy - 116, 280, 232);
-    ctx.clip();
-
-    ctx.translate(cx, cy);
-    ctx.rotate(degToRad(-ac.rollDeg));
-
-    ctx.strokeStyle = HUD_GREEN;
-    ctx.shadowColor = 'rgba(0, 8, 4, 0.95)';
-    ctx.shadowBlur = 3;
-    ctx.font = `bold 11.5px ${FONT_MONO}`;
-    ctx.textBaseline = 'middle';
-
-    for (let deg = -40; deg <= 40; deg += 5) {
-      const y = (ac.pitchDeg - deg) * pxPerDeg;
-      if (Math.abs(y) > 125) continue;
-
-      if (deg === 0) {
-        ctx.lineWidth = 1.7;
-        ctx.beginPath();
-        ctx.moveTo(-104, y); ctx.lineTo(-28, y);
-        ctx.moveTo(28, y); ctx.lineTo(104, y);
-        ctx.stroke();
-      } else {
-        const half = deg % 10 === 0 ? 54 : 30;
-        const tick = deg > 0 ? 6 : -6;
-        ctx.lineWidth = 1.35;
-        ctx.setLineDash(deg < 0 ? [6, 5] : []);
-
-        ctx.beginPath();
-        ctx.moveTo(-half, y); ctx.lineTo(-22, y);
-        ctx.moveTo(-half, y); ctx.lineTo(-half, y + tick);
-        ctx.moveTo(22, y); ctx.lineTo(half, y);
-        ctx.moveTo(half, y); ctx.lineTo(half, y + tick);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        if (deg % 10 === 0) {
-          const label = String(deg);
-          ctx.textAlign = 'right';
-          this.drawHudText(ctx, label, -half - 6, y, HUD_GREEN, 2.2);
-          ctx.textAlign = 'left';
-          this.drawHudText(ctx, label, half + 6, y, HUD_GREEN, 2.2);
+      }));
+      lb&&P([cx-18,cy,cx-6,cy,cx,cy+5,cx+6,cy,cx+18,cy],0,0,G,1.75);
+    };
+    const fpv=(x0,x1,y0,y1,eb)=>{
+      if(ac.speedMps<6)return;const p=prj(vA(pos,vS(vel,12)),cam.viewProj,W,H);if(!p.inFront&&!eb)return;
+      const x=p.inFront?cl(p.x,x0,x1):(x0+x1)/2,y=p.inFront?cl(p.y,y0,y1):(y0+y1)/2,r=eb?5.5:6.5;
+      A(x,y,r,0,G,1.7);L(x-r-9,y,x-r,y,G);L(x+r,y,x+r+9,y,G);L(x,y-r,x,y-r-6,G);
+      if(eb&&gd){const ex=x-21,ey=y+cl((ac.alphaDeg-7)*3,-18,18);P([ex+5,ey-10,ex,ey-10,ex,ey+10,ex+5,ey+10],0,0,G,1.35);L(ex,ey,ex+5,ey,G);}
+    };
+    const hdg=(cx,by,tw,ppd,bx)=>{
+      L(cx-tw/2,by,cx+tw/2,by,G,1.35);
+      clp(()=>(bp(),c.rect(cx-tw/2,by-34,tw,38)),()=>{
+        for(let d=floor((hd-38)/5)*5;d<=ceil((hd+38)/5)*5;d+=5){
+          const x=cx+(d-hd)*ppd;if(abs(x-cx)>tw*.49)continue;
+          const w=wD(d),mj=!(w%10);L(x,by-(mj?9:5),x,by,G,mj?1.5:1);
+          (bx?(CD[w]||!(w%30)):mj)&&T((bx&&CD[w])||p2(round(w/10)),x,by-(bx?12:8),bx&&CD[w]?AM:G,bx?11.5:10,CT,BT);
         }
-      }
-    }
-    ctx.restore();
-
-    // Fixed boresight waterline + crisp open corner sight brackets
-    ctx.save();
-    ctx.strokeStyle = HUD_GREEN;
-    ctx.lineWidth = 1.75;
-    ctx.shadowColor = 'rgba(0, 8, 4, 0.95)';
-    ctx.shadowBlur = 3;
-
-    ctx.beginPath();
-    ctx.moveTo(cx - 18, cy); ctx.lineTo(cx - 6, cy);
-    ctx.lineTo(cx, cy + 5); ctx.lineTo(cx + 6, cy); ctx.lineTo(cx + 18, cy);
-    ctx.stroke();
-
-    const fx = 66;
-    const fy = 104;
-    const leg = 14;
-    ctx.strokeStyle = 'rgba(78, 255, 140, 0.62)';
-    ctx.lineWidth = 1.3;
-    ctx.beginPath();
-    ctx.moveTo(cx - fx, cy - fy + leg); ctx.lineTo(cx - fx, cy - fy); ctx.lineTo(cx - fx + leg, cy - fy);
-    ctx.moveTo(cx + fx - leg, cy - fy); ctx.lineTo(cx + fx, cy - fy); ctx.lineTo(cx + fx, cy - fy + leg);
-    ctx.moveTo(cx - fx, cy + fy - leg); ctx.lineTo(cx - fx, cy + fy); ctx.lineTo(cx - fx + leg, cy + fy);
-    ctx.moveTo(cx + fx - leg, cy + fy); ctx.lineTo(cx + fx, cy + fy); ctx.lineTo(cx + fx, cy + fy - leg);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  drawFlightPathVector(ctx, W, H, camera, ac) {
-    if (ac.speedMps < 8) return;
-    const velPoint = v3Add(ac.pos, [ac.vel[0] * 12, ac.vel[1] * 12, ac.vel[2] * 12]);
-    const p = projectPoint(velPoint, camera.viewProj, W, H);
-    if (!p.inFront) return;
-    const x = clamp(p.x, W * 0.28, W * 0.72);
-    const y = clamp(p.y, H * 0.22, H * 0.68);
-
-    ctx.save();
-    ctx.strokeStyle = HUD_GREEN;
-    ctx.lineWidth = 1.75;
-    ctx.shadowColor = 'rgba(0, 8, 4, 0.95)';
-    ctx.shadowBlur = 3;
-    ctx.beginPath();
-    ctx.arc(x, y, 6.5, 0, Math.PI * 2);
-    ctx.moveTo(x - 16, y); ctx.lineTo(x - 6.5, y);
-    ctx.moveTo(x + 6.5, y); ctx.lineTo(x + 16, y);
-    ctx.moveTo(x, y - 6.5); ctx.lineTo(x, y - 13);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  drawCombatTargets(ctx, W, H, camera, ac, mission, combat, navTarget, timeSec) {
-    ctx.save();
-    ctx.shadowColor = 'rgba(0, 8, 4, 0.95)';
-    ctx.shadowBlur = 3;
-
-    const lockedId = combat?.lockedTarget?.id ?? null;
-    const isLocked = Boolean(combat?.lockedTarget?.locked);
-    const drawnLabels = [];
-
-    const hasNearbyLabel = (px, py, minDist = 85) =>
-      drawnLabels.some((pt) => Math.hypot(pt.x - px, pt.y - py) < minDist);
-
-    const drawEnemyMarker = (id, name, pos, vel, isShip, activeLock, hp, maxHp, hitFlashTimer) => {
-      const p = projectPoint(pos, camera.viewProj, W, H);
-      const dist = v3Len(v3Sub(pos, ac.pos));
-      const distStr = dist < 950 ? `${Math.round(dist)}M` : `${(dist * METERS_TO_NM).toFixed(1)}NM`;
-      const flashing = hitFlashTimer > 0.01;
-      const col = flashing
-        ? '#fff6cc'
-        : activeLock && isLocked
-          ? HUD_LOCK_CORAL
-          : activeLock
-            ? HUD_AMBER
-            : isShip
-              ? 'rgba(255, 144, 78, 0.86)'
-              : 'rgba(78, 255, 140, 0.82)';
-
-      if (p.inFront && p.x > 64 && p.x < W - 64 && p.y > 58 && p.y < H - 154) {
-        ctx.strokeStyle = col;
-        const sz = activeLock ? 15 : isShip ? 9 : 8;
-        ctx.lineWidth = flashing ? 2.6 : activeLock ? 1.9 : 1.35;
-
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y - sz);
-        ctx.lineTo(p.x + sz, p.y);
-        ctx.lineTo(p.x, p.y + sz);
-        ctx.lineTo(p.x - sz, p.y);
-        ctx.closePath();
-        ctx.stroke();
-
-        // Sleek Live Target Hull HP Bar directly beneath locked or damaged enemy targets!
-        const hpRatio = maxHp > 0 ? clamp(hp / maxHp, 0, 1) : 1;
-        if (activeLock || hpRatio < 0.99) {
-          const barW = isShip ? 52 : 34;
-          const barH = isShip ? 5 : 4;
-          const barX = p.x - barW * 0.5;
-          const barY = p.y + (activeLock ? sz + 26 : sz + 6);
-          ctx.fillStyle = 'rgba(2, 10, 6, 0.78)';
-          ctx.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
-          ctx.fillStyle = flashing ? '#ffffff' : hpRatio < 0.35 ? HUD_RED : hpRatio < 0.68 ? HUD_AMBER : HUD_GREEN;
-          ctx.fillRect(barX, barY, barW * hpRatio, barH);
-        }
-
-        if (activeLock) {
-          const b = sz + 6 + (isLocked ? Math.sin(timeSec * 14) * 1.6 : 0);
-          const t = 6;
-          ctx.beginPath();
-          ctx.moveTo(p.x - b, p.y - b + t); ctx.lineTo(p.x - b, p.y - b); ctx.lineTo(p.x - b + t, p.y - b);
-          ctx.moveTo(p.x + b - t, p.y - b); ctx.lineTo(p.x + b, p.y - b); ctx.lineTo(p.x + b, p.y - b + t);
-          ctx.moveTo(p.x - b, p.y + b - t); ctx.lineTo(p.x - b, p.y + b); ctx.lineTo(p.x - b + t, p.y + b);
-          ctx.moveTo(p.x + b - t, p.y + b); ctx.lineTo(p.x + b, p.y + b); ctx.lineTo(p.x + b, p.y + b - t);
-          ctx.stroke();
-
-          if (!isShip && vel) {
-            const tof = clamp(dist / 760, 0.1, 2.0);
-            const leadPos = v3Add(pos, v3Scale(vel, tof));
-            const lp = projectPoint(leadPos, camera.viewProj, W, H);
-            if (lp.inFront && Math.hypot(lp.x - p.x, lp.y - p.y) > 10) {
-              ctx.strokeStyle = 'rgba(255, 226, 102, 0.85)';
-              ctx.lineWidth = 1.3;
-              ctx.beginPath();
-              ctx.arc(lp.x, lp.y, 5, 0, Math.PI * 2);
-              ctx.moveTo(p.x, p.y); ctx.lineTo(lp.x, lp.y);
-              ctx.stroke();
-            }
-          }
-
-          ctx.font = `bold 11px ${FONT_MONO}`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'bottom';
-          this.drawHudText(ctx, 'TGT', p.x, p.y - b - 4, col, 2.5);
-          ctx.textBaseline = 'top';
-          this.drawHudText(ctx, isLocked ? `LOCK · ${distStr}` : `${name} ${distStr}`, p.x, p.y + b + 5, col, 2.5);
-          drawnLabels.push({ x: p.x, y: p.y });
-        }
-      } else if (activeLock) {
-        const dx = p.inFront ? p.x - W * 0.5 : -(p.x - W * 0.5);
-        const dy = p.inFront ? p.y - H * 0.44 : -(p.y - H * 0.44);
-        const ang = Math.atan2(dy, dx);
-        const ex = W * 0.5 + Math.cos(ang) * Math.min(W * 0.32, 300);
-        const ey = H * 0.44 + Math.sin(ang) * Math.min(H * 0.26, 165);
-        ctx.save();
-        ctx.translate(ex, ey);
-        ctx.rotate(ang);
-        ctx.fillStyle = col;
-        ctx.beginPath();
-        ctx.moveTo(11, 0); ctx.lineTo(-7, -6); ctx.lineTo(-3, 0); ctx.lineTo(-7, 6);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-      }
+        const b0=cl(cx+(((brg-hd+540)%360)-180)*ppd,cx-tw/2+6,cx+tw/2-6);P([b0,by,b0-4,by-6,b0+4,by-6],1,bx?AM:G);
+      });
+      bx&&(B(cx-31,by+6,62,22,BX,G,1.5),T(`${p3(round(hd)%360)}°`,cx,by+17.5,W0,15.5));
+    };
+    const alrt=(isC)=>{
+      const ay=this.shot?16:isC?46:48,al=[tac?.samWarning&&['SAM LAUNCH · FLARES [Z]',RD],ac.stallWarning&&['STALL · NOSE DOWN',CR],ac.pullUpWarning&&['TERRAIN · PULL UP',CR],(tac?.bingoAlert||ac.lowFuelWarning)&&['BINGO FUEL · RTB CVN-09',AM],ac.overGWarning&&['OVER-G LIMIT',CR]].filter(Boolean);
+      al.length&&(this.shot||sin(t*12)>-.15)&&(B(W/2-148,ay,296,25,'#240608d6',al[0][1],1.5),T(`⚠ ${al[0][0]}`,W/2,ay+13,al[0][1],12.5));
+      m.bannerTimer>0&&m.bannerText&&(B(W/2-170,ay+32,340,26,'#040e09d2',G,1.35),T(m.bannerText,W/2,ay+45.5,W0,12));
     };
 
-    if (combat && mission.def.mode !== 'recovery') {
-      for (const f of combat.enemyFighters) {
-        if (f.alive && f.id === lockedId) drawEnemyMarker(f.id, f.callsign, f.pos, f.vel, false, true, f.hp, f.maxHp, f.hitFlashTimer);
-      }
-      for (const s of combat.enemyShips) {
-        if (s.alive && s.id === lockedId) drawEnemyMarker(s.id, s.name, [s.pos[0], s.pos[1] + 16, s.pos[2]], null, true, true, s.hp, s.maxHp, s.hitFlashTimer);
-      }
-      for (const f of combat.enemyFighters) {
-        if (f.alive && f.id !== lockedId) drawEnemyMarker(f.id, f.callsign, f.pos, f.vel, false, false, f.hp, f.maxHp, f.hitFlashTimer);
-      }
-      for (const s of combat.enemyShips) {
-        if (s.alive && s.id !== lockedId) drawEnemyMarker(s.id, s.name, [s.pos[0], s.pos[1] + 16, s.pos[2]], null, true, false, s.hp, s.maxHp, s.hitFlashTimer);
-      }
+    if(ck){
+      const cx=W/2,cy=H*.47,gw=min(132,W*.104),gt=H*.255,gb=H*.665;
+      clp(()=>P([cx-gw*.5,gt,cx+gw*.5,gt,cx+gw*.96,H*.36,cx+gw*.94,H*.59,cx+gw*.6,gb,cx-gw*.6,gb,cx-gw*.94,H*.59,cx-gw*.96,H*.36],1),()=>{
+        hdg(cx,H*.315,gw*1.12,2.6,0);lad(cx,cy,68,78,H*.012,0);fpv(cx-54,cx+54,cy-54,cy+56,1);
+        const ix=cx-gw*.45,ax=cx+gw*.45;B(ix-40,cy-10,44,20,BX,G,1.4);B(ax-4,cy-10,44,20,BX,G,1.4);
+        T(`${round(ia)}`,ix-4,cy+.5,W0,12.5,RT);T(`${round(af)}`,ax+4,cy+.5,W0,12.5,LF);
+        T(`α${ac.alphaDeg.toFixed(1)}`,ix-2,cy+20,G,9,RT);T(`M${mc.toFixed(2)}`,ix-2,cy-20,G,9,RT);
+        T(`R${round(ag)}`,ax+2,cy+20,G,9,LF);T(`${gl.toFixed(1)}G`,ax+2,cy-20,G,9,LF);
+        T(gd?`LDG · FLP ${fp} · HOOK DN`:`NAV · N1 ${round(th*100)}%`,cx,gb-22,G,9.5);
+      });
+      T(`${ac.spec.name} // ${m.def.name}`,18,14,G,11,LF,TP);T(`GUN ${p3(ac.cannonAmmo)} · MSL ${ac.missileAmmo} · FLR ${flr}`,W-18,14,G,11,RT,TP);
+      return void alrt(1);
     }
 
-    if (navTarget && (navTarget.kind === 'ring' || navTarget.kind === 'carrier')) {
-      const p = projectPoint([navTarget.x, navTarget.y, navTarget.z], camera.viewProj, W, H);
-      if (p.inFront && p.x > 64 && p.x < W - 64 && p.y > 58 && p.y < H - 154) {
-        const dist = v3Len(v3Sub([navTarget.x, navTarget.y, navTarget.z], ac.pos));
-        const dStr = dist < 950 ? `${Math.round(dist)}M` : `${(dist * METERS_TO_NM).toFixed(1)}NM`;
-        const col = navTarget.kind === 'carrier' ? HUD_AMBER : HUD_GREEN;
-        ctx.strokeStyle = col;
-        ctx.lineWidth = 1.5;
-        const sz = 11;
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y - sz); ctx.lineTo(p.x + sz, p.y);
-        ctx.lineTo(p.x, p.y + sz); ctx.lineTo(p.x - sz, p.y);
-        ctx.closePath();
-        ctx.stroke();
-
-        if (!hasNearbyLabel(p.x, p.y, 85)) {
-          ctx.font = `bold 10.5px ${FONT_MONO}`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'top';
-          this.drawHudText(ctx, `${navTarget.label} · ${dStr}`, p.x, p.y + sz + 5, col, 2.3);
-          drawnLabels.push({ x: p.x, y: p.y });
+    if(!ob){
+      lad(W/2,H*.43,140,116,H*.0112,1);fpv(W*.28,W*.72,H*.22,H*.68,0);
+      const lkId=cb?.lockedTarget?.id,lk=!!cb?.lockedTarget?.locked,lbs=[];
+      const dt=(e,nm,p3v,v3,k)=>{
+        if(!e.alive)return;const act=e.id===lkId,p=prj(p3v,cam.viewProj,W,H);
+        if(!p.inFront||p.x<64||p.x>W-64||p.y<58||p.y>H-166)return;
+        const d=vL(vB(p3v,pos)),col=act&&lk?CR:act||k==='r'?AM:k==='s'?'#ff904e':G,sz=act?15:8.5,hr=e.maxHp>0?cl(e.hp/e.maxHp,0,1):1;
+        D(p.x,p.y,sz,0,col,act?1.9:1.35);
+        if(act||hr<.99){const bw=k==='s'?48:34,by=p.y+(act?39:15);B(p.x-bw/2-1,by-1,bw+2,6,'#020a06cc');B(p.x-bw/2,by,bw*hr,4,hr<.35?RD:hr<.68?AM:G);}
+        if(act){
+          const b=21+(lk?sin(t*14)*1.6:0);for(const[sx,sy]of[[-1,-1],[1,-1],[-1,1],[1,1]])P([p.x+sx*b,p.y+sy*(b-6),p.x+sx*b,p.y+sy*b,p.x+sx*(b-6),p.y+sy*b],0,0,col,1.9);
+          if(k==='f'&&v3){const lp=prj(vA(p3v,vS(v3,cl(d/760,.1,2))),cam.viewProj,W,H);lp.inFront&&hypot(lp.x-p.x,lp.y-p.y)>10&&(A(lp.x,lp.y,5,0,'#ffe266',1.3),L(p.x,p.y,lp.x,lp.y,'#ffe266'));}
+          T('TGT',p.x,p.y-b-4,col,11,CT,BT);T(lk?`LOCK · ${dm(d)}`:`${nm} ${dm(d)}`,p.x,p.y+b+5,col,11,CT,TP);lbs.push([p.x,p.y]);
         }
-      }
+      };
+      if(cb&&m.def.mode!=='recovery'){cb.enemyFighters.forEach((e)=>dt(e,e.callsign,e.pos,e.vel,'f'));(cb.radarGarrisons||[]).forEach((e)=>dt(e,e.name,[e.pos[0],e.pos[1]+8,e.pos[2]],0,'r'));cb.enemyShips.forEach((e)=>dt(e,e.name,[e.pos[0],e.pos[1]+16,e.pos[2]],0,'s'));}
+      if(nav&&(nav.kind==='ring'||nav.kind==='carrier')){const p=prj([nav.x,nav.y,nav.z],cam.viewProj,W,H);if(p.inFront&&p.x>64&&p.x<W-64&&p.y>58&&p.y<H-166){const col=nav.kind==='carrier'?AM:G;D(p.x,p.y,10,0,col,1.6);!lbs.some((q)=>hypot(q[0]-p.x,q[1]-p.y)<78)&&T(`${nav.label} · ${dm(vL(vB([nav.x,nav.y,nav.z],pos)))}`,p.x,p.y+14,col,10.5,CT,TP);}}
+      if(cb?.lastHitTimer>0&&cb.lastHitTargetPos){const hp=prj(cb.lastHitTargetPos,cam.viewProj,W,H),k=!!cb.lastHitWasKill;hp.inFront&&([-1,1].forEach((s)=>L(hp.x-s*16,hp.y-16,hp.x+s*16,hp.y+16,k?RD:'#fff0a8',k?3:2)),k&&cb.lastHitText&&T(cb.lastHitText,hp.x,hp.y-24,'#ffd24c',13,CT,BT));}
+      if(ret&&inp.mouseYoke&&inp.mouseActive&&!ac.onGround){const mx=(inp.smoothMouseX*.5+.5)*W,my=(inp.smoothMouseY*.5+.5)*H;A(mx,my,14,0,G,1.5);L(mx-20,my,mx+20,my,G);L(mx,my-20,mx,my+20,G);}
+      hdg(W/2,max(56,H*.175),min(260,W*.22),4.2,1);
+      [1,0].forEach((isI)=>{
+        const sx=W/2+(isI?-1:1)*min(184,W*.148),cy=H*.43,y0=cy-96,val=isI?ia:af,st=isI?10:100,px=isI?1.85:.21,al=isI?RT:LF,sd=isI?-1:1,wn=isI?ac.stallWarning:ac.pullUpWarning;
+        L(sx,y0,sx,y0+192,G,1.45);clp(()=>(bp(),c.rect(isI?sx-78:sx-4,y0,isI?82:96,192)),()=>{for(let k=max(0,floor((val-st*6)/st)*st);k<=val+st*7;k+=st){const y=cy-(k-val)*px;if(abs(y-cy)<16)continue;const mj=!(k%(st*2));L(sx,y,sx+sd*(mj?11:6),y,G,mj?1.5:1);mj&&T(`${k}`,sx+sd*15,y,G,11.5,al);}});
+        T(isI?'IAS':'ALT',sx+sd*2,y0-8,G,11.5,al,BT);B(isI?sx-69:sx+5,cy-13,isI?64:88,26,BX,wn?RD:G,1.5);
+        T(isI?`${round(val)}`:`${round(val).toLocaleString('en-US')} FT`,sx+sd*12,cy+.5,wn?'#ff8088':W0,15.5,al);
+        T(isI?`M ${mc.toFixed(2)} · ${ac.afterburnerActive?'A/B':round(th*100)+'%'}`:`G: ${gl.toFixed(1)}`,sx,y0+206,isI?(ac.afterburnerActive?AM:G):(abs(gl)>4.5?AM:G),11,al);
+        T(isI?[gd&&'GEAR',fp>0&&`FLP${fp}`,ac.brakePos>.25&&'BRK'].filter(Boolean).join(' · '):`RALT ${round(ag)} FT`,sx,y0+221,isI?AM:(ag<220&&!ac.onGround?AM:G),11,al);
+      });
     }
 
-    // Visceral Animated Target-Projected Hit-Marker X & Kill Diamond + Score Pop!
-    if (combat && combat.lastHitTimer > 0 && combat.lastHitTargetPos) {
-      const hp = projectPoint(combat.lastHitTargetPos, camera.viewProj, W, H);
-      if (hp.inFront && hp.x > 30 && hp.x < W - 30 && hp.y > 30 && hp.y < H - 30) {
-        const isKill = Boolean(combat.lastHitWasKill);
-        const maxDur = isKill ? 1.15 : 0.34;
-        const frac = clamp(combat.lastHitTimer / maxDur, 0, 1); // 1 -> 0
-        const snap = 1 - frac;
-
-        ctx.save();
-        ctx.globalAlpha = clamp(frac * 1.4, 0, 1);
-        const inner = (isKill ? 7 : 5) + (1 - snap) * 6;
-        const outer = inner + (isKill ? 15 : 9);
-
-        // Dark keyline X behind bright blades
-        ctx.strokeStyle = HUD_KEYLINE;
-        ctx.lineWidth = isKill ? 5.2 : 4.0;
-        ctx.beginPath();
-        ctx.moveTo(hp.x - outer, hp.y - outer); ctx.lineTo(hp.x - inner, hp.y - inner);
-        ctx.moveTo(hp.x + outer, hp.y - outer); ctx.lineTo(hp.x + inner, hp.y - inner);
-        ctx.moveTo(hp.x - outer, hp.y + outer); ctx.lineTo(hp.x - inner, hp.y + inner);
-        ctx.moveTo(hp.x + outer, hp.y + outer); ctx.lineTo(hp.x + inner, hp.y + inner);
-        ctx.stroke();
-
-        ctx.strokeStyle = isKill ? '#ff4448' : '#fff0a8';
-        ctx.lineWidth = isKill ? 3.0 : 2.2;
-        ctx.stroke();
-
-        if (isKill) {
-          // Expanding gold-crimson kill diamond flash + floating score pop!
-          const dSz = 16 + snap * 36;
-          ctx.strokeStyle = '#ffbe2e';
-          ctx.lineWidth = 2.0;
-          ctx.globalAlpha = clamp(frac * 1.15, 0, 1);
-          ctx.beginPath();
-          ctx.moveTo(hp.x, hp.y - dSz);
-          ctx.lineTo(hp.x + dSz, hp.y);
-          ctx.lineTo(hp.x, hp.y + dSz);
-          ctx.lineTo(hp.x - dSz, hp.y);
-          ctx.closePath();
-          ctx.stroke();
-
-          if (combat.lastHitText) {
-            ctx.font = `bold 13px ${FONT_MONO}`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'bottom';
-            this.drawHudText(ctx, combat.lastHitText, hp.x, hp.y - 22 - snap * 24, '#ffd24c', 2.8);
-          }
-        }
-        ctx.restore();
-      }
-    }
-
-    // Secondary tight micro-tick around center boresight for instant tactile feedback
-    if (combat && combat.hitMarkerTimer > 0) {
-      const cx = W * 0.5;
-      const cy = H * 0.43;
-      const isKill = Boolean(combat.lastHitWasKill);
-      ctx.save();
-      ctx.strokeStyle = isKill ? HUD_LOCK_CORAL : '#fff0a8';
-      ctx.lineWidth = isKill ? 2.4 : 1.8;
-      ctx.beginPath();
-      ctx.moveTo(cx - 10, cy - 10); ctx.lineTo(cx - 4, cy - 4);
-      ctx.moveTo(cx + 10, cy - 10); ctx.lineTo(cx + 4, cy - 4);
-      ctx.moveTo(cx - 10, cy + 10); ctx.lineTo(cx - 4, cy + 4);
-      ctx.moveTo(cx + 10, cy + 10); ctx.lineTo(cx + 4, cy + 4);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    ctx.restore();
-  }
-
-  drawMouseAimReticle(ctx, W, H, inputState) {
-    const cx = W * 0.5;
-    const cy = H * 0.43;
-    const mx = (inputState.smoothMouseX * 0.5 + 0.5) * W;
-    const my = (inputState.smoothMouseY * 0.5 + 0.5) * H;
-
-    ctx.save();
-    if (Math.hypot(mx - cx, my - cy) > 22) {
-      ctx.strokeStyle = 'rgba(78, 255, 140, 0.34)';
-      ctx.lineWidth = 1.2;
-      ctx.setLineDash([5, 6]);
-      ctx.beginPath();
-      ctx.moveTo(cx, cy); ctx.lineTo(mx, my);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-    ctx.strokeStyle = HUD_GREEN;
-    ctx.lineWidth = 1.5;
-    ctx.shadowColor = 'rgba(0, 8, 4, 0.95)';
-    ctx.shadowBlur = 3;
-    ctx.beginPath();
-    ctx.arc(mx, my, 14, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(mx - 20, my); ctx.lineTo(mx - 11, my);
-    ctx.moveTo(mx + 11, my); ctx.lineTo(mx + 20, my);
-    ctx.moveTo(mx, my - 20); ctx.lineTo(mx, my - 11);
-    ctx.moveTo(mx, my + 11); ctx.lineTo(mx, my + 20);
-    ctx.stroke();
-    ctx.fillStyle = HUD_AMBER;
-    ctx.beginPath();
-    ctx.arc(mx, my, 2.0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // Frameless Top Heading Scale floating cleanly above center sight
-  drawHeadingTape(ctx, W, H, hdgDeg, bearingDeg) {
-    const cx = W * 0.5;
-    const tapeW = Math.min(260, W * 0.22);
-    const baseY = Math.max(54, H * 0.195);
-
-    ctx.save();
-    ctx.shadowColor = 'rgba(0, 8, 4, 0.95)';
-    ctx.shadowBlur = 3;
-
-    ctx.strokeStyle = HUD_GREEN_SOFT;
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(cx - tapeW * 0.5, baseY);
-    ctx.lineTo(cx + tapeW * 0.5, baseY);
-    ctx.stroke();
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(cx - tapeW * 0.5, baseY - 34, tapeW, 38);
-    ctx.clip();
-
-    const pxPerDeg = 4.2;
-    const startDeg = Math.floor((hdgDeg - 38) / 5) * 5;
-    const endDeg = Math.ceil((hdgDeg + 38) / 5) * 5;
-    ctx.font = `bold 11.5px ${FONT_MONO}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom';
-
-    const cardinals = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
-    for (let d = startDeg; d <= endDeg; d += 5) {
-      const x = cx + (d - hdgDeg) * pxPerDeg;
-      const wrapped = wrapAngleDeg(d);
-      const major = wrapped % 10 === 0;
-      ctx.strokeStyle = HUD_GREEN;
-      ctx.lineWidth = major ? 1.55 : 1.0;
-      ctx.beginPath();
-      ctx.moveTo(x, baseY - (major ? 10 : 6));
-      ctx.lineTo(x, baseY);
-      ctx.stroke();
-
-      if (cardinals[wrapped]) {
-        this.drawHudText(ctx, cardinals[wrapped], x, baseY - 12, HUD_AMBER, 2.4);
-      } else if (wrapped % 30 === 0) {
-        this.drawHudText(ctx, String(Math.round(wrapped / 10)).padStart(2, '0'), x, baseY - 12, HUD_GREEN, 2.4);
-      }
-    }
-
-    const diff = ((bearingDeg - hdgDeg + 540) % 360) - 180;
-    const bx = clamp(cx + diff * pxPerDeg, cx - tapeW * 0.5 + 8, cx + tapeW * 0.5 - 8);
-    ctx.fillStyle = HUD_AMBER;
-    ctx.beginPath();
-    ctx.moveTo(bx, baseY); ctx.lineTo(bx - 5, baseY - 7); ctx.lineTo(bx + 5, baseY - 7);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-
-    ctx.strokeStyle = HUD_GREEN;
-    ctx.lineWidth = 1.55;
-    ctx.beginPath();
-    ctx.moveTo(cx - 5, baseY + 7);
-    ctx.lineTo(cx, baseY + 1);
-    ctx.lineTo(cx + 5, baseY + 7);
-    ctx.stroke();
-
-    const bw = 56;
-    const bh = 20;
-    this.drawPointerBracket(ctx, cx - bw * 0.5, baseY + 9, bw, bh, 'none', READOUT_BG, HUD_GREEN, 1.3);
-    ctx.font = `bold 13px ${FONT_MONO}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    this.drawHudText(ctx, `${String(Math.round(hdgDeg) % 360).padStart(3, '0')}°`, cx, baseY + 19.5, '#eafff2', 2.2);
-    ctx.restore();
-  }
-
-  // Frameless Left Airspeed Scale (dark-keylined digits for razor clarity!)
-  drawAirspeedTape(ctx, W, H, ac) {
-    const cx = W * 0.5;
-    const spineX = cx - Math.min(182, W * 0.145);
-    const cy = H * 0.43;
-    const tapeH = 192;
-    const topY = cy - tapeH * 0.5;
-
-    ctx.save();
-    ctx.shadowColor = 'rgba(0, 8, 4, 0.95)';
-    ctx.shadowBlur = 3;
-
-    ctx.strokeStyle = HUD_GREEN_SOFT;
-    ctx.lineWidth = 1.45;
-    ctx.beginPath();
-    ctx.moveTo(spineX, topY);
-    ctx.lineTo(spineX, topY + tapeH);
-    ctx.stroke();
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(spineX - 78, topY, 82, tapeH);
-    ctx.clip();
-    const pxPerKt = 1.85;
-    const baseKt = Math.floor((ac.iasKt - 60) / 10) * 10;
-    ctx.strokeStyle = HUD_GREEN;
-    ctx.font = `bold 11.5px ${FONT_MONO}`;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
-    for (let k = Math.max(0, baseKt); k <= ac.iasKt + 70; k += 10) {
-      const ty = cy - (k - ac.iasKt) * pxPerKt;
-      if (Math.abs(ty - cy) < 16) continue;
-      const major = k % 20 === 0;
-      ctx.lineWidth = major ? 1.55 : 1.0;
-      ctx.beginPath();
-      ctx.moveTo(spineX - (major ? 11 : 6), ty);
-      ctx.lineTo(spineX, ty);
-      ctx.stroke();
-      if (major) this.drawHudText(ctx, String(k), spineX - 15, ty, HUD_GREEN, 2.4);
-    }
-    ctx.restore();
-
-    ctx.font = `bold 11.5px ${FONT_MONO}`;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'bottom';
-    this.drawHudText(ctx, 'IAS', spineX - 2, topY - 8, HUD_GREEN, 2.4);
-
-    const boxW = 62;
-    const boxH = 26;
-    const col = ac.stallWarning ? HUD_RED : HUD_GREEN;
-    this.drawPointerBracket(ctx, spineX - boxW - 5, cy - boxH * 0.5, boxW, boxH, 'right', READOUT_BG, col, 1.45);
-    ctx.font = `bold 16.5px ${FONT_MONO}`;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
-    this.drawHudText(ctx, String(Math.round(ac.iasKt)), spineX - 12, cy + 0.5, ac.stallWarning ? '#ff8088' : '#eafff2', 2.4);
-
-    const ly = topY + tapeH + 14;
-    ctx.font = `bold 11px ${FONT_MONO}`;
-    ctx.textAlign = 'right';
-    this.drawHudText(
-      ctx,
-      ac.afterburnerActive ? `M ${ac.mach.toFixed(2)} · A/B` : `M ${ac.mach.toFixed(2)} · ${Math.round(ac.throttle * 100)}%`,
-      spineX,
-      ly,
-      ac.afterburnerActive ? HUD_AMBER : HUD_GREEN,
-      2.4,
-    );
-
-    if (ac.gearDown || ac.flaps > 0 || ac.brakePos > 0.25) {
-      const tags = [];
-      if (ac.gearDown) tags.push('GEAR');
-      if (ac.flaps > 0) tags.push(`FLP${ac.flaps}`);
-      if (ac.brakePos > 0.25) tags.push('BRK');
-      this.drawHudText(ctx, tags.join(' · '), spineX, ly + 15, HUD_AMBER, 2.4);
-    }
-    ctx.restore();
-  }
-
-  // Frameless Right Altitude Scale (dark-keylined digits for razor clarity!)
-  drawAltitudeTape(ctx, W, H, ac) {
-    const cx = W * 0.5;
-    const spineX = cx + Math.min(182, W * 0.145);
-    const cy = H * 0.43;
-    const tapeH = 192;
-    const topY = cy - tapeH * 0.5;
-
-    ctx.save();
-    ctx.shadowColor = 'rgba(0, 8, 4, 0.95)';
-    ctx.shadowBlur = 3;
-
-    ctx.strokeStyle = HUD_GREEN_SOFT;
-    ctx.lineWidth = 1.45;
-    ctx.beginPath();
-    ctx.moveTo(spineX, topY);
-    ctx.lineTo(spineX, topY + tapeH);
-    ctx.stroke();
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(spineX - 4, topY, 96, tapeH);
-    ctx.clip();
-    const pxPerFt = 0.21;
-    const baseFt = Math.floor((ac.altFt - 500) / 100) * 100;
-    ctx.strokeStyle = HUD_GREEN;
-    ctx.font = `bold 11.5px ${FONT_MONO}`;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    for (let f = Math.max(0, baseFt); f <= ac.altFt + 600; f += 100) {
-      const ty = cy - (f - ac.altFt) * pxPerFt;
-      if (Math.abs(ty - cy) < 16) continue;
-      const major = f % 200 === 0;
-      ctx.lineWidth = major ? 1.55 : 1.0;
-      ctx.beginPath();
-      ctx.moveTo(spineX, ty);
-      ctx.lineTo(spineX + (major ? 11 : 6), ty);
-      ctx.stroke();
-      if (major) this.drawHudText(ctx, String(f), spineX + 15, ty, HUD_GREEN, 2.4);
-    }
-    ctx.restore();
-
-    ctx.font = `bold 11.5px ${FONT_MONO}`;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'bottom';
-    this.drawHudText(ctx, 'ALT', spineX + 2, topY - 8, HUD_GREEN, 2.4);
-
-    const boxW = 86;
-    const boxH = 26;
-    const col = ac.pullUpWarning ? HUD_RED : HUD_GREEN;
-    this.drawPointerBracket(ctx, spineX + 5, cy - boxH * 0.5, boxW, boxH, 'left', READOUT_BG, col, 1.45);
-    ctx.font = `bold 15.5px ${FONT_MONO}`;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    this.drawHudText(ctx, `${Math.round(ac.altFt).toLocaleString('en-US')} FT`, spineX + 12, cy + 0.5, ac.pullUpWarning ? '#ff8088' : '#eafff2', 2.4);
-
-    const ly = topY + tapeH + 14;
-    ctx.font = `bold 11px ${FONT_MONO}`;
-    ctx.textAlign = 'left';
-    this.drawHudText(
-      ctx,
-      `G: ${ac.gLoad.toFixed(1)}`,
-      spineX,
-      ly,
-      ac.overGWarning ? HUD_RED : Math.abs(ac.gLoad) > 4.5 ? HUD_AMBER : HUD_GREEN,
-      2.4,
-    );
-    this.drawHudText(
-      ctx,
-      `RALT ${Math.round(ac.aglFt)} FT`,
-      spineX,
-      ly + 15,
-      ac.aglFt < 220 && !ac.onGround ? HUD_AMBER : HUD_GREEN,
-      2.4,
-    );
-    ctx.restore();
-  }
-
-  // Frameless Top-Left AWACS Radio & Top-Right Weapons / Score Telemetry (crisp dark keylines!)
-  drawTopTelemetry(ctx, W, ac, mission, combat, cameraMode, compactCockpit = false) {
-    ctx.save();
-    ctx.shadowColor = 'rgba(0, 8, 4, 0.95)';
-    ctx.shadowBlur = 3;
-
-    if (compactCockpit) {
-      ctx.font = `bold 11px ${FONT_MONO}`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      this.drawHudText(ctx, `${ac.spec.name} // ${mission.def.name}`, 18, 14, HUD_GREEN, 2.5);
-
-      ctx.textAlign = 'right';
-      this.drawHudText(ctx, `GUN ${String(ac.cannonAmmo).padStart(3, '0')} · MSL ${ac.missileAmmo}`, W - 18, 14, HUD_GREEN, 2.5);
-      ctx.restore();
-      return;
-    }
-
-    const viewLabel = cameraMode === CAMERA_MODES.ORBIT ? 'DECK VIEW' : 'CHASE';
-    ctx.font = `bold 11.5px ${FONT_MONO}`;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    this.drawHudText(ctx, `${ac.spec.name}  //  ${viewLabel}`, 20, 15, HUD_AMBER, 2.5);
-
-    ctx.font = `bold 13.5px ${FONT_MONO}`;
-    this.drawHudText(ctx, mission.def.name, 20, 31, '#eafff2', 2.6);
-
-    const locked = Boolean(combat?.lockedTarget?.locked);
-    const awacs = ac.stoppedOnRunway
-      ? `[BOSS] ${ac.spec.callsign} WIRE ${ac.wireNumber || 3} TRAP · WELCOME ABOARD`
-      : locked
-        ? `[OVERLORD] ${combat.lockedTarget.name} LOCKED · FOX-2 READY [RMB]`
-        : mission.def.mode === 'recovery'
-          ? `[LSO] ${ac.spec.callsign} CALL THE BALL · CVN-09 DECK CLEAR`
-          : `[OVERLORD] CV-77 FLAK HEAVY · WEAPONS FREE [LMB/RMB]`;
-    ctx.font = `bold 10.5px ${FONT_MONO}`;
-    this.drawHudText(ctx, awacs, 20, 50, locked ? HUD_LOCK_CORAL : HUD_GREEN, 2.5);
-
-    const rx = W - 20;
-    ctx.textAlign = 'right';
-    const lockTag = locked ? 'LOCK' : 'RDY';
-    ctx.font = `bold 12.5px ${FONT_MONO}`;
-    this.drawHudText(
-      ctx,
-      `GUN ${String(ac.cannonAmmo).padStart(3, '0')}  |  MSL ${ac.missileAmmo} [${lockTag}]`,
-      rx,
-      15,
-      locked ? HUD_LOCK_CORAL : HUD_GREEN,
-      2.6,
-    );
-
-    ctx.font = `bold 14.5px ${FONT_MONO}`;
-    this.drawHudText(ctx, `SCORE ${String(Math.round(mission.score)).padStart(5, '0')}`, rx, 32, HUD_AMBER, 2.6);
-
-    const mins = Math.floor(mission.elapsedSec / 60);
-    const secs = Math.floor(mission.elapsedSec % 60);
-    const tStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-    ctx.font = `bold 10.5px ${FONT_MONO}`;
-    this.drawHudText(ctx, `AIR ${mission.killsAir} · SHIP ${mission.killsShip} · T+${tStr}`, rx, 51, '#c4ffd8', 2.4);
-    ctx.restore();
-  }
-
-  // Bottom-Left Hairline Naval Tactical Radar MFD
-  drawNavalRadarMfd(ctx, x, y, size, ac, combat, timeSec) {
-    const cx = x + size * 0.5;
-    const cy = y + size * 0.5;
-    const r = size * 0.44;
-    const rangeM = 4200;
-    const ppm = r / rangeM;
-
-    ctx.save();
-    this.fillBox(ctx, x, y, size, size, 2, MFD_BG, MFD_BORDER, 1.2);
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.clip();
-
-    ctx.translate(cx, cy);
-    ctx.rotate(degToRad(-ac.hdgDeg));
-
-    const drawShipBlip = (sx, sz, hdg, col, big = false) => {
-      const bx = (sx - ac.pos[0]) * ppm;
-      const bz = (sz - ac.pos[2]) * ppm;
-      ctx.save();
-      ctx.translate(bx, bz);
-      ctx.rotate(degToRad(hdg));
-      ctx.fillStyle = col;
-      ctx.fillRect(big ? -3.0 : -1.8, big ? -6.0 : -3.2, big ? 6.0 : 3.6, big ? 12.0 : 6.4);
-      ctx.restore();
-    };
-
-    drawShipBlip(FRIENDLY_CARRIER.x, FRIENDLY_CARRIER.z, FRIENDLY_CARRIER.headingDeg, HUD_CYAN, true);
-    for (const e of FRIENDLY_ESCORTS) drawShipBlip(e.x, e.z, e.headingDeg, 'rgba(82, 246, 255, 0.72)', false);
-
-    if (combat) {
-      for (const s of combat.enemyShips) {
-        if (!s.alive) continue;
-        drawShipBlip(s.pos[0], s.pos[2], s.isCarrier ? ENEMY_CARRIER.headingDeg : 265, s.isCarrier ? HUD_RED : HUD_AMBER, s.isCarrier);
-      }
-      for (const f of combat.enemyFighters) {
-        if (!f.alive) continue;
-        const bx = (f.pos[0] - ac.pos[0]) * ppm;
-        const bz = (f.pos[2] - ac.pos[2]) * ppm;
-        ctx.fillStyle = HUD_RED;
-        ctx.beginPath();
-        ctx.arc(bx, bz, 3.0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    ctx.restore();
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.clip();
-    const sweep = (timeSec * 2.1) % (Math.PI * 2);
-    const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, r);
-    grad.addColorStop(0, 'rgba(78, 255, 140, 0.28)');
-    grad.addColorStop(1, 'rgba(78, 255, 140, 0.03)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.arc(cx, cy, r, sweep - 0.62, sweep);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(78, 255, 140, 0.80)';
-    ctx.lineWidth = 1.3;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + Math.cos(sweep) * r, cy + Math.sin(sweep) * r);
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.strokeStyle = 'rgba(78, 255, 140, 0.28)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r * 0.5, 0, Math.PI * 2);
-    ctx.moveTo(cx - r, cy); ctx.lineTo(cx + r, cy);
-    ctx.moveTo(cx, cy - r); ctx.lineTo(cx, cy + r);
-    ctx.stroke();
-
-    ctx.fillStyle = '#eafff2';
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - 5.5); ctx.lineTo(cx + 4, cy + 4.5); ctx.lineTo(cx, cy + 2); ctx.lineTo(cx - 4, cy + 4.5);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.strokeStyle = HUD_GREEN_SOFT;
-    ctx.lineWidth = 1.25;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.font = `bold 9px ${FONT_MONO}`;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    this.drawHudText(ctx, 'RDR 2.5NM', x + 6, y + 5, HUD_GREEN, 2.0);
-    ctx.textAlign = 'right';
-    this.drawHudText(ctx, 'CVN', x + size - 6, y + 5, HUD_CYAN, 2.0);
-    ctx.restore();
-  }
-
-  // Bottom-Right Hairline Stores / Airframe Status MFD
-  drawSystemsMfd(ctx, x, y, w, h, ac) {
-    ctx.save();
-    this.fillBox(ctx, x, y, w, h, 2, MFD_BG, MFD_BORDER, 1.2);
-
-    const cx = x + 52;
-    const cy = y + h * 0.54;
-    const sc = 0.68;
-    const hullCol = ac.hull < 40 ? HUD_RED : ac.hull < 75 ? HUD_AMBER : HUD_GREEN;
-    const fuelFill = clamp(ac.fuel / 100, 0, 1);
-
-    ctx.save();
-    ctx.translate(cx, cy);
-    const drawJetPath = () => {
-      ctx.beginPath();
-      if (ac.aircraftId === 'vx14') {
-        ctx.moveTo(0, -64 * sc); ctx.lineTo(10 * sc, -36 * sc); ctx.lineTo(26 * sc, -24 * sc);
-        ctx.lineTo(12 * sc, -16 * sc); ctx.lineTo(54 * sc, 26 * sc); ctx.lineTo(54 * sc, 36 * sc);
-        ctx.lineTo(10 * sc, 34 * sc); ctx.lineTo(8 * sc, 52 * sc); ctx.lineTo(-8 * sc, 52 * sc);
-        ctx.lineTo(-10 * sc, 34 * sc); ctx.lineTo(-54 * sc, 36 * sc); ctx.lineTo(-54 * sc, 26 * sc);
-        ctx.lineTo(-12 * sc, -16 * sc); ctx.lineTo(-26 * sc, -24 * sc); ctx.lineTo(-10 * sc, -36 * sc);
-      } else if (ac.aircraftId === 'a12') {
-        ctx.moveTo(0, -56 * sc); ctx.lineTo(11 * sc, -28 * sc); ctx.lineTo(62 * sc, -10 * sc);
-        ctx.lineTo(62 * sc, 10 * sc); ctx.lineTo(12 * sc, 16 * sc); ctx.lineTo(22 * sc, 24 * sc);
-        ctx.lineTo(10 * sc, 40 * sc); ctx.lineTo(30 * sc, 42 * sc); ctx.lineTo(30 * sc, 54 * sc);
-        ctx.lineTo(-30 * sc, 54 * sc); ctx.lineTo(-30 * sc, 42 * sc); ctx.lineTo(-10 * sc, 40 * sc);
-        ctx.lineTo(-22 * sc, 24 * sc); ctx.lineTo(-12 * sc, 16 * sc); ctx.lineTo(-62 * sc, 10 * sc);
-        ctx.lineTo(-62 * sc, -10 * sc); ctx.lineTo(-11 * sc, -28 * sc);
-      } else {
-        ctx.moveTo(0, -64 * sc); ctx.lineTo(12 * sc, -32 * sc); ctx.lineTo(56 * sc, 10 * sc);
-        ctx.lineTo(56 * sc, 22 * sc); ctx.lineTo(16 * sc, 26 * sc); ctx.lineTo(32 * sc, 44 * sc);
-        ctx.lineTo(32 * sc, 54 * sc); ctx.lineTo(12 * sc, 50 * sc); ctx.lineTo(0, 44 * sc);
-        ctx.lineTo(-12 * sc, 50 * sc); ctx.lineTo(-32 * sc, 54 * sc); ctx.lineTo(-32 * sc, 44 * sc);
-        ctx.lineTo(-16 * sc, 26 * sc); ctx.lineTo(-56 * sc, 22 * sc); ctx.lineTo(-56 * sc, 10 * sc);
-        ctx.lineTo(-12 * sc, -32 * sc);
-      }
-      ctx.closePath();
-    };
-    ctx.save();
-    drawJetPath();
-    ctx.clip();
-    ctx.fillStyle = 'rgba(78, 255, 140, 0.10)';
-    ctx.fillRect(-64, -64, 128, 128);
-    const fillY = 56 * sc - fuelFill * 120 * sc;
-    ctx.fillStyle = ac.fuel < 20 ? 'rgba(255, 54, 70, 0.45)' : 'rgba(78, 255, 140, 0.30)';
-    ctx.fillRect(-64, fillY, 128, 128);
-    ctx.restore();
-
-    drawJetPath();
-    ctx.strokeStyle = hullCol;
-    ctx.lineWidth = 1.45;
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.font = `bold 9.5px ${FONT_MONO}`;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    this.drawHudText(ctx, `MSL · ${ac.spec.id.toUpperCase()}`, x + 7, y + 6, HUD_GREEN, 2.0);
-
-    const rx = x + 100;
-    const rw = w - 109;
-    const { lamps, glideAngleDeg } = computeCarrierPapi(FRIENDLY_CARRIER, ac.pos);
-
-    ctx.font = `bold 9px ${FONT_MONO}`;
-    ctx.textAlign = 'left';
-    this.drawHudText(ctx, `BALL ${glideAngleDeg.toFixed(1)}°`, rx, y + 7, '#a6ffc4', 2.0);
-    for (let i = 0; i < 4; i++) {
-      ctx.fillStyle = lamps[i].isWhite ? '#fffbe6' : '#ff2e38';
-      ctx.beginPath();
-      ctx.arc(rx + rw - 44 + i * 13, y + 12, 3.6, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    const rows = [
-      { label: 'N1', val: clamp(ac.throttle / 1.2, 0, 1), txt: `${Math.round(ac.throttle * 100)}%`, col: ac.afterburnerActive ? HUD_AMBER : HUD_GREEN },
-      { label: 'FL', val: fuelFill, txt: `${Math.round(ac.fuel)}%`, col: ac.fuel < 20 ? HUD_RED : HUD_GREEN },
-      { label: 'HL', val: clamp(ac.hull / 100, 0, 1), txt: `${Math.round(ac.hull)}%`, col: hullCol },
-      { label: 'MS', val: clamp(ac.missileAmmo / 8, 0, 1), txt: `${ac.missileAmmo}/8`, col: HUD_GREEN },
-    ];
-    for (let i = 0; i < rows.length; i++) {
-      const r = rows[i];
-      const ry = y + 32 + i * 22;
-      ctx.font = `bold 10px ${FONT_MONO}`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      this.drawHudText(ctx, r.label, rx, ry + 4, '#a6ffc4', 1.8);
-      ctx.fillStyle = 'rgba(78, 255, 140, 0.14)';
-      ctx.fillRect(rx + 20, ry + 1, rw - 52, 6);
-      ctx.fillStyle = r.col;
-      ctx.fillRect(rx + 20, ry + 1, (rw - 52) * r.val, 6);
-      ctx.textAlign = 'right';
-      this.drawHudText(ctx, r.txt, rx + rw, ry + 4, '#eafff2', 1.8);
-    }
-
-    ctx.restore();
-  }
-
-  // Live Bilingual Mission Objective Tracker & Carrier Landing Director (shown in live gameplay!)
-  drawLiveObjectiveBar(ctx, W, H, ac, mission, combat, isCockpit = false) {
-    const cx = W * 0.5;
-    const barY = isCockpit ? 40 : 14;
-    const distToCvn = v3Len(v3Sub([FRIENDLY_CARRIER.x, FRIENDLY_CARRIER.elevation, FRIENDLY_CARRIER.z], ac.pos));
-    const landingMode =
-      mission.def.mode === 'recovery' ||
-      (!ac.onGround && ac.gearDown && distToCvn < 2600 && !ac.catapultReady && !ac.autoRetractPending);
-
-    let text = '';
-    let borderCol = HUD_GREEN;
-    let bossHpRatio = null;
-
-    if (ac.catapultReady || (ac.onGround && ac.catapultBoostTimer > 0)) {
-      text = 'OBJ: 航母弹射起飞 — 推加力 [SHIFT] 冲出甲板  //  CATAPULT LAUNCH';
-      borderCol = HUD_AMBER;
-    } else if (landingMode) {
-      const ias = Math.round(ac.iasKt);
-      const speedHint = ias > 160 ? '偏快!按B/X减速' : ias < 120 ? '偏慢!按SHIFT加油' : '速度完美✔';
-      const gearTag = ac.gearDown ? '起落架已放✔' : '按G放起落架!';
-      text = `OBJ: 对准斜角甲板着舰 · 控速 125-155KT (当前 ${ias}KT ${speedHint}) · ${gearTag} · 减速板[B/X]`;
-      borderCol = !ac.gearDown || ias > 175 ? HUD_AMBER : HUD_GREEN;
-    } else if (mission.def.mode === 'strike') {
-      const cv = combat?.enemyShips?.find((s) => s.id === ENEMY_CARRIER.id);
-      const hpPct = cv && cv.alive ? Math.round(clamp(cv.hp / cv.maxHp, 0, 1) * 100) : 0;
-      bossHpRatio = hpPct / 100;
-      text = `OBJ: 击沉敌方旗舰航母 SINK CV-77 IRONCLAD  [ 装甲 ${hpPct}% ]`;
-      borderCol = HUD_LOCK_CORAL;
-    } else {
-      text = `OBJ: 击落来袭敌机 SPLASH BANDITS [ ${mission.killsAir}/${mission.def.enemyFighterCount} ]  (右键导弹 / 左键机炮 · 可按G返航着舰)`;
-      borderCol = HUD_GREEN;
-    }
-
-    ctx.save();
-    ctx.font = `bold 11.5px ${FONT_MONO}`;
-    const textW = ctx.measureText(text).width;
-    const extraBar = bossHpRatio !== null ? 92 : 0;
-    const pillW = Math.min(W - 360, textW + 24 + extraBar);
-    const pillH = 26;
-    const px = cx - pillW * 0.5;
-
-    this.fillBox(ctx, px, barY, pillW, pillH, 2, 'rgba(3, 13, 8, 0.72)', borderCol, 1.25);
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    this.drawHudText(ctx, text, px + 11, barY + pillH * 0.5 + 0.5, '#eafff2', 2.0);
-
-    if (bossHpRatio !== null) {
-      const bx = px + pillW - 88;
-      const by = barY + 8;
-      ctx.fillStyle = 'rgba(255, 100, 72, 0.22)';
-      ctx.fillRect(bx, by, 76, 10);
-      ctx.fillStyle = bossHpRatio < 0.35 ? HUD_RED : HUD_LOCK_CORAL;
-      ctx.fillRect(bx, by, 76 * bossHpRatio, 10);
-      ctx.strokeStyle = HUD_LOCK_CORAL;
-      ctx.lineWidth = 1;
-      ctx.strokeRect(bx, by, 76, 10);
-    }
-    ctx.restore();
-  }
-
-  drawAlertsAndBanner(ctx, W, H, ac, mission, combat, timeSec, isCockpit = false) {
-    const cx = W * 0.5;
-    const blink = Math.sin(timeSec * 12) > 0;
-    const alerts = [];
-    if (ac.stallWarning) alerts.push({ text: 'STALL — NOSE DOWN / ADD THRUST', col: HUD_LOCK_CORAL });
-    if (ac.pullUpWarning) alerts.push({ text: 'ALTITUDE — PULL UP', col: HUD_LOCK_CORAL });
-    if (ac.overGWarning) alerts.push({ text: 'OVER-G LIMIT', col: HUD_LOCK_CORAL });
-    if (ac.lowFuelWarning) alerts.push({ text: 'BINGO FUEL — RTB CVN-09', col: HUD_AMBER });
-
-    const alertY = isCockpit ? 46 : 78;
-    if (alerts.length > 0 && blink) {
-      const a = alerts[0];
-      const bw = 290;
-      this.fillBox(ctx, cx - bw * 0.5, alertY, bw, 26, 2, 'rgba(32, 6, 8, 0.78)', a.col, 1.4);
-      ctx.font = `bold 12.5px ${FONT_MONO}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      this.drawHudText(ctx, `⚠ ${a.text}`, cx, alertY + 13, a.col, 2.2);
-    }
-
-    if (mission.bannerTimer > 0 && mission.bannerText) {
-      const alpha = clamp(mission.bannerTimer, 0, 1);
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      const bw = 320;
-      const by = alertY + 34;
-      this.fillBox(ctx, cx - bw * 0.5, by, bw, 28, 2, 'rgba(4, 14, 9, 0.78)', HUD_GREEN, 1.3);
-      ctx.font = `bold 12.5px ${FONT_MONO}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      this.drawHudText(ctx, mission.bannerText, cx, by + 14, '#eafff2', 2.2);
-      ctx.restore();
-    }
-  }
-
-  drawPointerBracket(ctx, x, y, w, h, pointerDir, fill, stroke, lineWidth = 1.4) {
-    const cy = y + h * 0.5;
-    const notch = 6;
-    ctx.beginPath();
-    if (pointerDir === 'right') {
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + w - notch, y);
-      ctx.lineTo(x + w, cy);
-      ctx.lineTo(x + w - notch, y + h);
-      ctx.lineTo(x, y + h);
-      ctx.closePath();
-    } else if (pointerDir === 'left') {
-      ctx.moveTo(x + notch, y);
-      ctx.lineTo(x + w, y);
-      ctx.lineTo(x + w, y + h);
-      ctx.lineTo(x + notch, y + h);
-      ctx.lineTo(x, cy);
-      ctx.closePath();
-    } else {
-      ctx.rect(x, y, w, h);
-    }
-    ctx.fillStyle = fill;
-    ctx.fill();
-    if (stroke) {
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = lineWidth;
-      ctx.stroke();
-    }
-  }
-
-  fillBox(ctx, x, y, w, h, r, fill, stroke, lineWidth = 1.2) {
-    ctx.beginPath();
-    if (r > 0 && ctx.roundRect) ctx.roundRect(x, y, w, h, r);
-    else ctx.rect(x, y, w, h);
-    ctx.fillStyle = fill;
-    ctx.fill();
-    if (stroke) {
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = lineWidth;
-      ctx.stroke();
-    }
+    const lk=!!cb?.lockedTarget?.locked;
+    T(`${ac.spec.name} // ${ob?'DECK VIEW':'CHASE'}`,18,14,AM,11.5,LF,TP);T(m.def.name,18,30,W0,13.5,LF,TP);
+    T(ac.stoppedOnRunway?`[BOSS] ${ac.spec.callsign} WIRE ${ac.wireNumber||3} TRAP`:tac?.samWarning?'[RWR] SAM LAUNCH · FLARES [Z]!':lk?`[OVERLORD] ${cb.lockedTarget.name} LOCKED · [RMB]`:'[OVERLORD] STRAIT HOT · WEAPONS FREE',18,49,tac?.samWarning?RD:lk?CR:G,10.5,LF,TP);
+    T(`GUN ${p3(ac.cannonAmmo)} | MSL ${ac.missileAmmo} [${lk?'LOCK':'RDY'}] | FLR ${flr}`,W-18,14,lk?CR:G,12,RT,TP);
+    T(`SCORE ${String(round(m.score)).padStart(5,'0')}`,W-18,31,AM,14.5,RT,TP);T(`AIR ${m.killsAir} · SAM ${m.killsRadar} · SHIP ${m.killsShip} · T+${p2(m.elapsedSec/60)}:${p2(m.elapsedSec%60)}`,W-18,50,'#c4ffd8',10.5,RT,TP);
+
+    const rx=18,ry=H-162,rcx=rx+73,rcy=ry+77,rr=61,ppm=rr/4200,rp=(x,z)=>[(x-pos[0])*ppm,(z-pos[2])*ppm];B(rx,ry,146,146,MB,MD,1.35);
+    clp(()=>A(rcx,rcy,rr),()=>{
+      B(rx,ry,146,146,'#03140dd8');
+      xf(rcx,rcy,dr(-hd),()=>{
+        for(const i of CF.ARCHIPELAGO_ISLANDS)xf(...rp(i.x,i.z),-i.rot,()=>{bp();c.ellipse(0,0,max(4,i.rx*ppm),max(3,i.rz*ppm),0,0,TAU);sf('#547e407a','#86cc66b8',1.1);});
+        const sh=(x,z,h,col,bg)=>xf(...rp(x,z),dr(h),()=>B(bg?-3:-1.8,bg?-6:-3.2,bg?6:3.6,bg?12:6.4,col));
+        sh(FC.x,FC.z,FC.headingDeg,CY,1);CF.FRIENDLY_ESCORTS.forEach((e)=>sh(e.x,e.z,e.headingDeg,'#52f6ffb8',0));
+        if(cb){for(const g of cb.radarGarrisons||[])g.alive&&D(...rp(g.pos[0],g.pos[2]),4,'#ffe038');for(const s of cb.enemyShips)s.alive&&sh(s.pos[0],s.pos[2],s.id===EC.id?EC.headingDeg:265,s.id===EC.id?RD:AM,s.id===EC.id);for(const f of cb.enemyFighters)f.alive&&A(...rp(f.pos[0],f.pos[2]),3.1,RD);}
+        for(const s of tac?.incomingSams||[]){const[px,pz]=rp(s.pos[0],s.pos[2]);L(0,0,px,pz,sin(t*18)>-.2?RD:AM,1.6);A(px,pz,3.2,'#fff088');}
+      });
+      const sw=(t*2.1)%TAU;bp();c.moveTo(rcx,rcy);c.arc(rcx,rcy,rr,sw-.62,sw);sf('#4eff8c28');L(rcx,rcy,rcx+cos(sw)*rr,rcy+sin(sw)*rr,'#4eff8ccc',1.25);
+    });
+    A(rcx,rcy,rr/2,0,'#4eff8c4c',1);L(rcx-rr,rcy,rcx+rr,rcy,'#4eff8c4c');L(rcx,rcy-rr,rcx,rcy+rr,'#4eff8c4c');A(rcx,rcy,rr,0,G,1.3);
+    P([rcx,rcy-5.5,rcx+4,rcy+4.5,rcx,rcy+2,rcx-4,rcy+4.5],1,W0);
+    for(const[d,lb]of[[0,'N'],[90,'E'],[180,'S'],[270,'W']]){const a=dr(d-hd-90);T(lb,rcx+cos(a)*(rr-6),rcy+sin(a)*(rr-6),lb==='N'?AM:'#9cf8be',8.5);}
+    T(tac?.samWarning?'RWR · SAM!':'STRAIT RDR',rx+6,ry+4,tac?.samWarning?RD:G,9,LF,TP);T('CVN',rx+140,ry+4,CY,9,RT,TP);
+
+    const sx=W-270,sy=H-150,ax=sx+48,ay=sy+70,py=cl(pt*1.65,-34,34);B(sx,sy,252,134,MB,MD,1.35);
+    clp(()=>A(ax,ay,38),()=>xf(ax,ay,dr(-rl),()=>{B(-52,-52,104,52+py,'#1b6ca3');B(-52,py,104,54,'#704018');L(-46,py,46,py,'#fff',2);for(const d of[-20,-10,10,20])L(d%20?-11:-18,py-d*1.65,d%20?11:18,py-d*1.65,'#e8f8ffd8',1.25);}));
+    A(ax,ay,38,0,'#9efbc0',1.8);for(const b of[-60,-30,0,30,60]){const q=dr(b-90);L(ax+cos(q)*33,ay+sin(q)*33,ax+cos(q)*38,ay+sin(q)*38,b?G:AM,b?1.1:1.8);}
+    P([ax-22,ay,ax-7,ay,ax,ay+5,ax+7,ay,ax+22,ay],0,0,'#ffe038',2.4);T('ADI HORIZON',ax,sy+6,'#b8ffd2',9,CT,TP);T(`R${round(rl)}° P${round(pt)}°`,ax,sy+118,'#d8ffe8',9,CT,TP);
+    const dial=(gx,gy,fr,col,tl,vt,st,mk=-1)=>{const a0=PI*.78,sp=PI*1.44;A(gx,gy,22,0,'#4eff8c33',5,a0,a0+sp);A(gx,gy,22,0,col,5,a0,a0+sp*cl(fr,0,1));if(mk>=0){const ma=a0+sp*cl(mk,0,1);L(gx+cos(ma)*17,gy+sin(ma)*17,gx+cos(ma)*26,gy+sin(ma)*26,RD,2.2);}T(tl,gx,gy-9,'#98eebb',8);T(vt,gx,gy+2,W0,11);T(st,gx,gy+26,col,8);};
+    const bng=tac?.bingoFuelPct??20,px0=sx+170,{lamps}=cPapi(FC,pos),sb=tac?.subsystems||{turbine:100,fuelTank:100,hydraulics:100,radar:100};
+    dial(sx+130,sy+36,th/1.2,ac.afterburnerActive?AM:G,ac.afterburnerActive?'A/B':'THR',`${round(th*100)}%`,`${round(ac.egtC||680)}°C`);
+    dial(sx+130,sy+98,fl/100,fl<=bng?RD:fl<35?AM:G,'FUEL',`${round(fl)}%`,fl<=bng?`BINGO ${(tac?.rtbDistNm??0).toFixed(1)}NM`:`BNG ${bng}%`,bng/100);
+    T('BALL',px0,sy+7,'#a8ffc6',8.5,LF,TP);lamps.forEach((l,i)=>A(px0+36+i*11,sy+11.5,3.5,l.isWhite?'#fffbe6':'#ff3238'));
+    P([0,-16,4,-6,16,4,16,8,5,8,9,16,-9,16,-5,8,-16,8,-16,4,-4,-6].map((v,i)=>v+(i%2?sy+40:px0+38)),1,0,hl<45?RD:hl<75?AM:G,1.4);
+    [['ENG',sb.turbine],['TNK',sb.fuelTank],['HYD',sb.hydraulics],['FCS',sb.radar]].forEach(([lb,v],i)=>{const x0=px0+(i%2)*38,y0=sy+64+((i/2)|0)*19,col=v<55?RD:v<75?AM:G;B(x0,y0,34,15,v<75?'#40100ac8':'#082616b8',col,1.1);T(lb,x0+17,y0+8,col,8.5);});
+    T(`MSL ${ac.missileAmmo}/8`,px0,sy+116,G,9.5,LF,BT);T(`FLR ${flr}`,px0,sy+128,flr<6?AM:'#ffd966',9.5,LF,BT);alrt(0);
   }
 }

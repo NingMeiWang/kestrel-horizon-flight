@@ -4,54 +4,43 @@
 [![Rank](https://make.fun/badge/best-flight-game-20261219-1200/NingMeiWang/kestrel-horizon-flight/rank.svg)](https://make.fun/competitions/best-flight-game-20261219-1200)
 [![Reward](https://make.fun/badge/best-flight-game-20261219-1200/NingMeiWang/kestrel-horizon-flight/reward.svg)](https://make.fun/competitions/best-flight-game-20261219-1200)
 
-An original offline **Three.js** PBR **Naval Air Combat** flight simulator set over a golden-sunset Pacific theater with carrier operations, live 20mm rotary cannon & homing missiles, anti-aircraft flak battles, Mach vapor cones, hinged dorsal speedbrakes, three selectable fighter jets, War Thunder–style Mouse-Aim, and a frameless phosphor-green DCS-style combat HUD. Built for the [Make the best flight game](https://make.fun/competitions/best-flight-game-20261219-1200) competition on make.fun.
+An original offline **Three.js** PBR **Naval Air Combat** flight simulator set across a golden-dusk Pacific Volcanic Strait archipelago with carrier catapult ops, glowing 3D tactical intercept/SEAD target rings, hostile coastal SAM radar garrisons, Angel-Wing IR countermeasure flares, bingo-fuel & subsystem damage management, `CVN-09` deck pit-stop rearm/refuel, three selectable lofted jets, War Thunder–style Mouse-Aim, and an illuminated artificial-horizon avionics HUD. Built for the [Make the best flight game](https://make.fun/bounty/best-flight-game-20261219-1200) competition on make.fun.
 
 ## Features
 
-- **Three.js PBR Naval Theater & Custom GLSL Shaders (100% Offline)**: vendored `three.module.min.js` with `ACESFilmicToneMapping`, dynamic `PMREMGenerator` sky reflections, Rayleigh/Mie sunset atmosphere with two-layer self-shadowed cumulus clouds (`skyAndVfxShaders.js`), derivative-filtered (`fwidth`) zero-moiré Gerstner + rotated FBM ocean & turbulent Kelvin V-wake shaders (`oceanShader.js`), and 1024px/2048px procedural Albedo + Sobel Normal + Roughness PBR textures (`textures.js`).
-- **20-Station Spline-Lofted Airframes & 3D Riveted Cockpit**:
-  - Continuous Catmull-Rom cross-section fuselage lofter, NACA supercritical airfoil wings, hollow caret/DSI intakes with turbofan disks, 14-petal serrated thrust-vectoring nozzles, and translucent bubble canopies with ACES ejection seat & pilot figure (`airframeLofter.js`, `aircraftBuilder.js`).
-  - Full 3D fighter cockpit (`cockpitBuilder.js`) with 32-rivet canopy arch, grab handles, AoA indexer, chamfered hexagonal green HUD combiner glass, backlit UFC keypad, and dual live 20-OSB 3D MFD screens.
-- **Asymmetric Supercarrier Strike Group vs. Hostile Armada (`fleetBuilder.js`)**:
-  - Friendly **`CVN-09 VANGUARD`** (`9.5°` angled landing deck, 5 folded-wing parked deck jets, drifting bow catapult steam, 4 raised steel arresting wires, hydraulic JBDs, 3D lattice radar masts, port-side IFLOLS meatball lights, escort stealth Aegis destroyers) — launch off the deck and recover for a **`CARRIER WIRE 3 TRAP`**.
-  - Hostile **`CV-77 IRONCLAD`** + stealth AA cruisers + twin-tail aggressor interceptors firing incandescent CIWS tracer salvos & volumetric FBM cauliflower flak bursts with blackbody detonation cores.
-- **Live Naval Combat Weapons**:
-  - **20mm Rotary Autocannon (`LMB` / `Space`)** with rapid glowing tracer bolts, nose muzzle flash, and cannon lead pipper.
-  - **Lock-On Homing Missiles (`RMB`)** with nose-cone seeker acquisition (`SCAN` -> crimson `LOCK`), underwing launch, curling FBM-eroded white smoke ribbons, and multi-layer blackbody explosions.
-- **Three Selectable Lofted PBR Combat Jets (`V` key)**:
-  - **KF-21 Vanguard** — 5th-gen blended-body stealth twin-tail fighter with gold canopy & 5-ring sapphire-violet Mach shock-diamond twin afterburners.
-  - **VX-14 Kestrel** — agile forward-canard compound-delta naval interceptor.
-  - **A-12 Ironhawk** — twin-turbine heavy naval striker with 7-barrel nose Gatling cannon, spun-titanium high turbofan nacelles, and rugged carrier handling.
-- **Visceral Acceleration & Deceleration Effects**: dynamic Mach FOV expansion, over-wing LERX transonic condensation mist & feathered Prandtl-Glauert shock skirt, screen-edge speed streaks, dynamic tail afterburner lighting, **recessed hydraulic dorsal speedbrake**, and forward braking inertia camera shift.
-- **Silky 144Hz/240Hz Frame Interpolation & Dark-Keylined Frameless HUD**: 60Hz fixed 6-DOF aerodynamics with sub-frame SLERP interpolation, exponential camera smoothing, War Thunder–style Mouse-Aim (`M`), collimated cockpit HUD mode, and frameless phosphor-green `HDG`/`IAS`/`ALT` vector brackets (`instruments.js`).
+- **Pacific Volcanic Strait Archipelago & PBR Naval Theater (100% Offline)**: vendored `three.module.min.js` with `ACESFilmicToneMapping`, dynamic `PMREMGenerator` sky reflections, Rayleigh/Mie atmosphere with self-shadowed clouds (`skyAndVfxShaders.js`), derivative-filtered (`fwidth`) Gerstner + FBM ocean with coastal surf foam & Kelvin ship wakes (`oceanShader.js`), five sculpted volcanic islands (`Kestrel Ridge`, `Basalt Citadel`, `Caldera Spire`, `West Headland`, `Beacon Stack`) with lighthouse, sea stacks, and three coastal SAM radar garrisons (`terrainBuilder.js`).
+- **Three Original Spline-Lofted Combat Jets (`V` key)** (`airframeLofter.js`, `aircraftBuilder.js`):
+  - **`YF-29 VANGUARD`** — 5th-gen blended-body stealth fleet interceptor with twin canted tails, gold canopy, and Mach shock-diamond afterburners.
+  - **`VX-14 KESTREL`** — forward-swept wing + canard naval dogfighter with `9.2G` agility.
+  - **`FA-19 IRONHAWK`** — gull-wing canted-tail heavy naval strike jet with 30mm heavy cannon, AGM ordnance, and rugged carrier gear.
+- **5 Naval Combat Missions (`1`–`5`)** (`missions.js`):
+  1. `1 · 起飞拦截` (`carrier-scramble`) — Steam catapult off `CVN-09`, fly through the intercept ring, and down 4 enemy fighters.
+  2. `2 · 峡湾突防` (`strait-sead`) — Low-altitude volcanic canyon penetration to knock out 3 coastal SAM radar garrisons while decoying SAM launches.
+  3. `3 · 舰队决战` (`fleet-strike`) — Penetrate AA flak crossfire to sink hostile flagship `CV-77 KRAKEN`.
+  4. `4 · 战损迫降` (`bingo-trap`) — Damaged airframe at `21%` bingo fuel on short final for a **`CARRIER WIRE 3 TRAP`** (with taut arresting cable V-deflection!).
+  5. `5 · 完整战役` (`full-campaign`) — Full sortie combining SAM SEAD, air-to-air intercept, `CV-77` strike, mid-sortie `CVN-09` deck pit-stop rearm/refuel, and final Wire 3 recovery.
+- **Tactical Systems & Illuminated "Flown" Avionics** (`tacticalSystems.js`, `instruments.js`, `cockpitBuilder.js`):
+  - **Incoming Hostile SAMs & Angel-Wing Countermeasure Flares (`Z` / `Tab` / `MMB`)** with golden additive flare blooms & smoke arcs that decoy locked SAMs.
+  - **Bingo Fuel, Subsystem Damage (`ENG`/`TNK`/`HYD`/`FCS`) & `CVN-09` Deck Pit-Stop** rearm/refuel/repair.
+  - **Illuminated Avionics Suite**: Live Artificial Horizon ADI attitude ball, dual `THR/EGT` & `FUEL/BINGO` arc gauges, Strait Coastline + RWR radar scope, and a full 3D riveted cockpit with dual live MFDs, collimated HUD combiner, and AoA indexer.
 
-## Controls (Zero Chrome Shortcut Conflicts)
+## Controls
 
 | Action | Keys / Mouse |
 | --- | --- |
-| 20mm Rotary Autocannon | `Left Mouse Button` or `Space` |
-| Lock-On Homing Missile | `Right Mouse Button` |
-| Mouse-Aim Flight Director | Move Mouse (ON by default, toggle `M`) |
-| Manual Pitch / Roll Override | `W`/`S` & `A`/`D`, or Arrow keys |
-| Rudder (Yaw) | `Q` / `E` |
-| Throttle / Mach Afterburner | `Shift`, `=`, or Mouse Wheel Up |
-| Throttle Down / Decelerate | `X`, `Z`, `-`, or Mouse Wheel Down |
-| Dorsal Airbrake | `B` |
-| Switch Fighter Jet (`KF-21` / `VX-14` / `A-12`) | `V` |
+| Autocannon / Homing Missile (Fox-2) | `LMB` or `Space` / `RMB` |
+| Angel-Wing IR Countermeasure Flares | `Z`, `Tab`, or `Middle Mouse Button` |
+| Mouse-Aim Director / Manual Stick | Move Mouse (toggle `M`) / `WASD` or Arrows |
+| Rudder (Yaw) / Dorsal Airbrake | `Q` / `E` / `B` |
+| Throttle & Afterburner / Decelerate | `Shift`, `=`, Wheel Up / `X`, `-`, Wheel Down |
+| Switch Jet (`YF-29` / `VX-14` / `FA-19`) | `V` |
 | Chase / 3D Fighter Cockpit | `C` |
 | Landing Gear / Flaps | `G` / `F` |
-| Missions (`Scramble` / `Strike CV-77` / `Carrier Trap`) | `1` / `2` / `3` |
-| Restart Sortie / Mute Audio | `R` / `U` |
+| Missions `1`–`5` / Restart / Mute | `1`–`5` / `R` / `U` |
 
-## Run Locally
-
-```bash
-node serve.ts
-# Open http://localhost:8080
-```
-
-## Build Dossier
+## Run Locally & Build Dossier
 
 ```bash
+node serve.ts          # Open http://localhost:8080
 MAKEFUN_OUTPUT_DIR=out node main.ts
 ```

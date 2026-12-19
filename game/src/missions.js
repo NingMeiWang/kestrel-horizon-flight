@@ -1,219 +1,83 @@
-// Three Naval Air Combat missions: Carrier Scramble Dogfight, Fleet Strike CV-77, and Carrier Wire Trap Recovery.
+import { ENEMY_CARRIER as EC, FRIENDLY_CARRIER as FC } from './config.js';
 
-import { ENEMY_CARRIER, FRIENDLY_CARRIER } from './config.js';
-import { v3Len, v3Sub } from './math3d.js';
+const { round, max, hypot } = Math;
+const sp = (pos, headingDeg, speedMps, throttle, ex) => ({ pos, headingDeg, speedMps, throttle, fuel: 90, ...ex });
+const cat = (fuel) => sp([27, 20, 1.2], 90, 0, .35, { pitchDeg: .4, gearDown: true, flaps: 1, onGround: true, catapult: true, fuel });
+const al = (a) => a.find((x) => x.alive), cvOf = (c) => c.enemyShips.find((s) => s.id == EC.id && s.alive);
+const bn = (m, t, s = 2.2) => { m.bannerText = t; m.bannerTimer = s; };
 
 export const MISSION_DEFS = [
-  {
-    id: 'carrier-scramble',
-    index: 1,
-    name: 'CARRIER SCRAMBLE',
-    subtitle: '从 CVN-09 航母甲板蒸汽弹射起飞，拦截并击落全部来袭敌机！随时可按 G 放起落架返航着舰。',
-    atmosphere: 'sunset',
-    wind: [3.0, 0, -1.5],
-    turbulence: 0.06,
-    mode: 'dogfight',
-    enemyFighterCount: 4,
-    heavyFlak: true,
-    spawn: {
-      // Parked right on CVN-09 VANGUARD Forward Bow Catapult #1 ahead of raised Jet Blast Deflector!
-      pos: [27.0, FRIENDLY_CARRIER.elevation + 1.88, 1.2],
-      headingDeg: 90,
-      pitchDeg: 0.4,
-      rollDeg: 0,
-      speedMps: 0,
-      throttle: 0.35,
-      gearDown: true,
-      flaps: 1,
-      onGround: true,
-      catapult: true,
-      fuel: 100,
-    },
-    rings: [
-      { x: 1180, y: 175, z: -40, headingDeg: 86, radius: 42, label: 'INTERCEPT VECTOR' },
-    ],
-  },
-  {
-    id: 'fleet-strike',
-    index: 2,
-    name: 'FLEET STRIKE: CV-77',
-    subtitle: '穿越敌舰防空炮火与黑烟弹幕，用机炮与导弹摧毁敌方旗舰航母 CV-77 IRONCLAD！',
-    atmosphere: 'battle',
-    wind: [-4.5, 0, 3.0],
-    turbulence: 0.16,
-    mode: 'strike',
-    enemyFighterCount: 3,
-    heavyFlak: true,
-    spawn: {
-      pos: [1280, 225, 110],
-      headingDeg: 82,
-      pitchDeg: -2.0,
-      rollDeg: 0,
-      speedMps: 146,
-      throttle: 1.12,
-      gearDown: false,
-      flaps: 0,
-      fuel: 86,
-    },
-    rings: [],
-  },
-  {
-    id: 'carrier-recovery',
-    index: 3,
-    name: 'CARRIER RECOVERY',
-    subtitle: '对准 CVN-09 斜角甲板下滑道，控制速度 125–155 KT、放下起落架与襟翼，勾住3号阻拦索着舰！',
-    atmosphere: 'sunset',
-    wind: [2.0, 0, 3.8],
-    turbulence: 0.10,
-    mode: 'recovery',
-    enemyFighterCount: 0,
-    heavyFlak: false,
-    spawn: {
-      pos: [-1360, 108, -14],
-      headingDeg: 90,
-      pitchDeg: -3.2,
-      rollDeg: 0,
-      speedMps: 73, // ~142 kt approach
-      throttle: 0.44,
-      gearDown: true,
-      flaps: 2,
-      fuel: 48,
-    },
-    rings: [
-      { x: -780, y: 66, z: 0, headingDeg: 90, radius: 34, label: 'GLIDESLOPE GATE' },
-      { x: -380, y: 42, z: 0, headingDeg: 90, radius: 28, label: 'APPROACH BALL' },
-    ],
-  },
-];
-
-export function createMissionState(missionId = 'carrier-scramble') {
-  const def = MISSION_DEFS.find((m) => m.id === missionId) ?? MISSION_DEFS[0];
+  ['carrier-scramble', 'CARRIER SCRAMBLE', '1 · 起飞拦截 Scramble', 'Catapult & 4 jets', 'dogfight', [3, 0, -1.5], .06, 4, cat(100), [[340, 156, 122, 84, 42, 'INTERCEPT']]],
+  ['strait-sead', 'STRAIT SEAD', '2 · 峡湾突防 Strait SEAD', 'Canyon 3 SAMs', 'sead', [2.5, 0, 2.2], .12, 2, sp([520, 145, -720], 62, 132, .96), [[1240, 128, -920, 78, 44, 'CANYON IN'], [1980, 142, -760, 108, 44, 'RIDGE'], [2850, 138, -180, 112, 46, 'SAM RUN']]],
+  ['fleet-strike', 'FLEET STRIKE: CV-77', '3 · 舰队决战 Sink CV-77', 'Sink CV-77', 'strike', [-4.5, 0, 3], .16, 3, sp([1280, 225, 110], 82, 146, 1.12, { pitchDeg: -2, fuel: 86 }), [[2150, 185, -140, 84, 46, 'STRIKE IN']]],
+  ['bingo-trap', 'BINGO TRAP', '4 · 战损迫降 Bingo Trap', '21% fuel trap', 'recovery', [-3.5, 0, 5.2], .15, 0, sp([-1520, 124, -18], 90, 74, .48, { pitchDeg: -3.2, gearDown: true, flaps: 2, fuel: 21, hull: 68 }), [[-860, 72, 0, 90, 36, 'GLIDESLOPE'], [-420, 44, 0, 90, 30, 'APPROACH']]],
+  ['full-campaign', 'FULL SORTIE', '5 · 完整战役 Full Sortie', 'SAM+2+CV-77+trap', 'campaign', [3.2, 0, -2], .11, 4, cat(84), [[360, 150, 95, 84, 44, 'DEPARTURE']]],
+].map(([id, name, sL, sub, mode, wind, tb, ef, spawn, rgs], i) => {
+  const r = mode == 'recovery', c = mode == 'campaign';
   return {
-    def,
-    activeRingIndex: 0,
-    ringsCleared: 0,
-    totalRings: def.rings.length,
-    killsAir: 0,
-    killsShip: 0,
-    elapsedSec: 0,
-    score: 0,
-    status: 'active', // 'active' | 'complete' | 'failed'
-    bannerText: '',
-    bannerTimer: 0,
-    debrief: null,
+    id, index: i + 1, name, shortLabel: sL, subtitle: sub, mode, atmosphere: mode == 'strike' || c ? 'battle' : 'sunset',
+    wind, turbulence: tb, enemyFighterCount: ef, heavyFlak: !r, allowPitStop: !r, requireTrapToFinish: r || c, presetDamage: r, spawn,
+    rings: rgs.map(([x, y, z, h, rd, l]) => ({ x, y, z, headingDeg: h, radius: rd, label: l })),
   };
-}
+});
 
-export function getActiveNavTarget(mission, combat) {
-  if (mission.activeRingIndex < mission.def.rings.length) {
-    const r = mission.def.rings[mission.activeRingIndex];
-    return { kind: 'ring', x: r.x, y: r.y, z: r.z, label: r.label };
-  }
-  if (mission.def.mode === 'recovery') {
-    return {
-      kind: 'carrier',
-      x: FRIENDLY_CARRIER.x,
-      y: FRIENDLY_CARRIER.elevation + 8,
-      z: FRIENDLY_CARRIER.z,
-      label: 'CVN-09 DECK',
-    };
-  }
-  if (mission.def.mode === 'strike') {
-    const cv = combat?.enemyShips?.find((s) => s.id === ENEMY_CARRIER.id && s.alive);
-    if (cv) return { kind: 'enemy', x: cv.pos[0], y: cv.pos[1] + 22, z: cv.pos[2], label: 'CV-77 IRONCLAD' };
-  }
-  const bandit = combat?.enemyFighters?.find((f) => f.alive);
-  if (bandit) {
-    return { kind: 'enemy', x: bandit.pos[0], y: bandit.pos[1], z: bandit.pos[2], label: bandit.callsign };
-  }
-  return {
-    kind: 'carrier',
-    x: FRIENDLY_CARRIER.x,
-    y: FRIENDLY_CARRIER.elevation + 10,
-    z: FRIENDLY_CARRIER.z,
-    label: 'RTB CVN-09',
+export const createMissionState = (id = 'carrier-scramble') => {
+  const def = MISSION_DEFS.find((m) => m.id == (id == 'carrier-recovery' ? 'bingo-trap' : id)) || MISSION_DEFS[0];
+  const m = { def, totalRings: def.rings.length, rtbNotified: false, status: 'active', bannerText: '', debrief: null };
+  for (const k of 'activeRingIndex ringsCleared killsAir killsShip killsRadar elapsedSec score bannerTimer'.split(' ')) m[k] = 0;
+  return m;
+};
+
+export const areCombatObjectivesCleared = (m, c) => {
+  const d = m.def, md = d.mode;
+  return md == 'recovery' || (!!c && (md == 'dogfight' ? d.enemyFighterCount > 0 && !al(c.enemyFighters)
+    : md == 'sead' ? c.radarGarrisons.length > 0 && !al(c.radarGarrisons)
+    : !cvOf(c) && (md == 'strike' || (md == 'campaign' && m.killsRadar >= 1 && m.killsAir >= 2))));
+};
+
+export const getActiveNavTarget = (m, c) => {
+  const d = m.def, r = d.rings[m.activeRingIndex], md = d.mode;
+  if (r) return { kind: 'ring', ...r };
+  const cvn = { kind: 'carrier', x: FC.x, y: FC.elevation + 10, z: FC.z, label: md == 'recovery' ? 'CVN-09 DECK' : 'RTB CVN-09' };
+  if (md == 'recovery' || !c) return cvn;
+  const rad = al(c.radarGarrisons), cv = cvOf(c), bnd = al(c.enemyFighters), C = md == 'campaign';
+  const e = (md == 'sead' || (C && m.killsRadar < 1)) && rad ? [rad.pos, rad.name, 10]
+    : C && m.killsAir < 2 && bnd ? [bnd.pos, bnd.callsign]
+    : (md == 'strike' || C) && cv ? [cv.pos, EC.name, 22] : bnd ? [bnd.pos, bnd.callsign] : 0;
+  return e ? { kind: 'enemy', x: e[0][0], y: e[0][1] + (e[2] || 0), z: e[0][2], label: e[1] } : cvn;
+};
+
+const setDeb = (m, a, status, title, grade, cause) => {
+  m.status = status;
+  m.debrief = {
+    title, grade, cause, killsText: `${m.killsAir} AIR · ${m.killsRadar} SAM · ${m.killsShip} SHIP`,
+    timeSec: m.elapsedSec, fuelLeft: round(a.fuel), hullLeft: a.crashed ? 0 : round(a.hull),
+    touchdownFpm: round(max(0, a.touchdownFpm)), score: round(m.score),
   };
-}
+};
 
-export function stepMission(mission, ac, combat, dt) {
-  if (mission.bannerTimer > 0) mission.bannerTimer = Math.max(0, mission.bannerTimer - dt);
-  if (mission.status !== 'active') return null;
-
-  mission.elapsedSec += dt;
-
-  if (ac.crashed) {
-    mission.status = 'failed';
-    mission.debrief = {
-      title: 'AIRFRAME LOST',
-      grade: 'MISSION FAILED',
-      cause: ac.crashCause || 'AIRCRAFT DESTROYED',
-      killsText: `${mission.killsAir} AIR · ${mission.killsShip} SHIP`,
-      timeSec: mission.elapsedSec,
-      fuelLeft: Math.round(ac.fuel),
-      hullLeft: 0,
-      touchdownFpm: Math.round(ac.touchdownFpm),
-      score: Math.round(mission.score),
-    };
-    return { event: 'crash' };
+export function stepMission(m, a, c, dt) {
+  m.bannerTimer = max(0, m.bannerTimer - dt);
+  if (m.status != 'active') return null;
+  m.elapsedSec += dt;
+  if (a.crashed) return setDeb(m, a, 'failed', 'AIRFRAME LOST', 'FAILED', a.crashCause || 'LOST'), { event: 'crash' };
+  const d = m.def, md = d.mode, r = d.rings[m.activeRingIndex], p = a.pos;
+  if (r && hypot(p[0] - r.x, p[1] - r.y, p[2] - r.z) <= r.radius + 11) {
+    m.activeRingIndex = ++m.ringsCleared; m.score += 450; bn(m, `${r.label} +450`); return { event: 'ring' };
   }
-
-  // Optional guidance ring capture
-  if (mission.activeRingIndex < mission.def.rings.length) {
-    const ring = mission.def.rings[mission.activeRingIndex];
-    const dist = v3Len(v3Sub(ac.pos, [ring.x, ring.y, ring.z]));
-    if (dist <= ring.radius + 11) {
-      mission.ringsCleared += 1;
-      mission.activeRingIndex += 1;
-      mission.score += 450;
-      mission.bannerText = `${ring.label} CLEARED  +450`;
-      mission.bannerTimer = 2.2;
-      return { event: 'ring' };
+  const clr = areCombatObjectivesCleared(m, c), fin = (h, event) => (completeMission(m, a, h), { event });
+  if (clr && md != 'recovery') {
+    if (!d.requireTrapToFinish) {
+      m.score += (md == 'strike' ? 2500 : 1900) + round((a.fuel + a.hull) * 12);
+      return fin({ strike: 'CV-77 SUNK', sead: 'SAM CLEARED' }[md] || 'AIR SUPERIORITY', 'complete');
     }
+    if (!m.rtbNotified) m.rtbNotified = true, bn(m, 'CLEAR · RTB CVN-09!', 4);
   }
-
-  // Mission victory conditions
-  if (mission.def.mode === 'dogfight' && combat) {
-    const aliveAir = combat.enemyFighters.filter((f) => f.alive).length;
-    if (mission.def.enemyFighterCount > 0 && aliveAir === 0) {
-      mission.score += 1800 + Math.round(ac.fuel * 10) + Math.round(ac.hull * 12);
-      completeMission(mission, ac, 'AIR SUPERIORITY ACHIEVED');
-      return { event: 'complete' };
-    }
+  if (a.stoppedOnRunway && (!d.allowPitStop || clr)) {
+    m.score += (a.wireNumber == 3 ? 2000 : 1400) + (md == 'campaign' ? 2200 : 0) + round(a.fuel * 14 + a.hull * 12);
+    return fin(a.landingGrade || 'WIRE 3 TRAP', 'landed');
   }
-
-  if (mission.def.mode === 'strike' && combat) {
-    const cvAlive = combat.enemyShips.some((s) => s.id === ENEMY_CARRIER.id && s.alive);
-    if (!cvAlive) {
-      mission.score += 2500 + Math.round(ac.fuel * 12) + Math.round(ac.hull * 12);
-      completeMission(mission, ac, 'CV-77 IRONCLAD SUNK');
-      return { event: 'complete' };
-    }
-  }
-
-  // Carrier arresting-wire recovery completes any mission cleanly!
-  if (ac.stoppedOnRunway) {
-    const trapBonus = ac.wireNumber === 3 ? 2000 : 1400;
-    mission.score += trapBonus + Math.round(ac.fuel * 14) + Math.round(ac.hull * 12);
-    completeMission(mission, ac, ac.landingGrade || 'CARRIER WIRE 3 TRAP');
-    return { event: 'landed' };
-  }
-
   return null;
 }
 
-export function completeMission(mission, ac, headline) {
-  mission.status = 'complete';
-  mission.debrief = {
-    title: `${mission.def.name} COMPLETE`,
-    grade: headline,
-    cause: ac.touchdownAirfield
-      ? `ARRESTED ON ${ac.touchdownAirfield} · CENTERLINE ±${ac.touchdownOffsetM.toFixed(1)}M`
-      : 'HOSTILE FORCE NEUTRALIZED — AIRSPACE SECURED',
-    killsText: `${mission.killsAir} AIR · ${mission.killsShip} SHIP`,
-    timeSec: mission.elapsedSec,
-    fuelLeft: Math.round(ac.fuel),
-    hullLeft: Math.round(ac.hull),
-    touchdownFpm: ac.touchdownFpm > 0 ? ac.touchdownFpm : 0,
-    score: Math.round(mission.score),
-  };
-}
+export const completeMission = (m, a, h) => setDeb(m, a, 'complete', `${m.def.name} COMPLETE`, h, a.touchdownAirfield ? `TRAP ${a.touchdownAirfield} ±${a.touchdownOffsetM.toFixed(1)}M` : 'SECURED');

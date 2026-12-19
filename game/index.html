@@ -1,127 +1,47 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Kestrel Horizon — Naval Air Combat Flight Simulator</title>
-  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles/hud.css">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kestrel Horizon</title>
+<link rel="icon" href="./favicon.svg"><link rel="stylesheet" href="./styles/hud.css">
 </head>
 <body>
-  <div id="viewport">
-    <canvas id="gl-canvas" aria-label="Kestrel Horizon Three.js naval air combat flight view"></canvas>
-    <canvas id="hud-canvas" aria-hidden="true"></canvas>
-
-    <!-- Compact tactical selector for missions, 3 combat jets, and avionics toggles -->
-    <div id="quick-controls" class="hud-bar" role="toolbar" aria-label="Flight Controls">
-      <button id="btn-m1" class="chip active" data-mission="carrier-scramble">1 · 起飞空战 Takeoff</button>
-      <button id="btn-m2" class="chip" data-mission="fleet-strike">2 · 轰炸航母 Strike CV-77</button>
-      <button id="btn-m3" class="chip" data-mission="carrier-recovery">3 · 航母降落 Landing</button>
-      <span class="sep"></span>
-      <button id="btn-ac-kf21" class="chip active" data-aircraft="kf21">KF-21 隐身制空</button>
-      <button id="btn-ac-vx14" class="chip" data-aircraft="vx14">VX-14 鸭翼狗斗</button>
-      <button id="btn-ac-a12" class="chip" data-aircraft="a12">A-12 重甲对舰</button>
-      <span class="sep"></span>
-      <button id="btn-cam" class="chip">C · Cockpit</button>
-      <button id="btn-gear" class="chip">G · Gear</button>
-      <button id="btn-flaps" class="chip">F · Flaps 0</button>
-      <button id="btn-yoke" class="chip active">M · M-Aim ON</button>
-      <button id="btn-mute" class="chip">U · Audio</button>
-    </div>
-
-    <!-- Naval Combat Briefing Card -->
-    <div id="launch-banner" class="overlay-card hidden" role="dialog" aria-label="Mission Briefing">
-      <div class="kicker">CARRIER AIR WING 09 · PACIFIC NAVAL THEATER</div>
-      <h1>KESTREL HORIZON</h1>
-      <p id="launch-desc">从 CVN-09 航母甲板蒸汽弹射起飞，拦截并击落全部来袭敌机！随时可按 G 放起落架返航着舰。</p>
-
-      <div class="picker-label">SELECT MISSION · 选择出击任务</div>
-      <div class="mission-picker" role="group" aria-label="Select Mission">
-        <button class="mission-btn active" data-brief-mission="carrier-scramble">
-          <b>1 · 起飞空战</b>
-          <span>航母甲板弹射起飞 · 拦截击落4架敌机</span>
-        </button>
-        <button class="mission-btn" data-brief-mission="fleet-strike">
-          <b>2 · 轰炸航母</b>
-          <span>突破防空炮火 · 击沉敌舰队旗舰 CV-77</span>
-        </button>
-        <button class="mission-btn" data-brief-mission="carrier-recovery">
-          <b>3 · 航母降落</b>
-          <span>3D座舱下滑道进近 · 挂钩3号阻拦索着舰</span>
-        </button>
-      </div>
-
-      <div class="picker-label">SELECT AIRFRAME · 选择舰载战机</div>
-      <div class="jet-picker" role="group" aria-label="Select Fighter Aircraft">
-        <button class="jet-btn active" data-aircraft="kf21">
-          <b>KF-21 VANGUARD</b>
-          <span>隐身制空 · 极速均衡 (适合任务1空战)</span>
-        </button>
-        <button class="jet-btn" data-aircraft="vx14">
-          <b>VX-14 KESTREL</b>
-          <span>鸭翼截击 · 9.2G超机动 (近距狗斗王)</span>
-        </button>
-        <button class="jet-btn" data-aircraft="a12">
-          <b>A-12 IRONHAWK</b>
-          <span>重甲攻击 · 对舰重炮+耐着舰 (轰炸/降落)</span>
-        </button>
-      </div>
-
-      <div class="key-grid">
-        <span><b>LMB / SPACE</b> 机炮扫射 (A-12为30mm重炮)</span>
-        <span><b>RMB</b> 锁定发射追踪导弹 (FOX-2)</span>
-        <span><b>MOUSE / WASD</b> 鼠标指向飞行 / 键盘手动</span>
-        <span><b>SHIFT / X · 滚轮</b> 加力加速 / 减速</span>
-        <span><b>Q / E · B</b> 方向舵 · 机背减速板</span>
-        <span><b>V / C</b> 切换战机 · 3D座舱视角</span>
-        <span><b>G / F</b> 起落架 · 襟翼 (着舰必放!)</span>
-        <span><b>1 · 2 · 3 / R</b> 切换任务 · 重新开始</span>
-      </div>
-      <div class="actions">
-        <button id="btn-launch" class="primary">弹射起飞 · LAUNCH SORTIE</button>
-        <button id="btn-launch-cockpit" class="secondary">航母降落 · CARRIER FINAL</button>
-      </div>
-    </div>
-
-    <!-- Military Mission Complete / Carrier Trap / Crash Debrief Overlay -->
-    <div id="debrief-card" class="overlay-card debrief hidden" role="dialog" aria-label="Flight Debrief">
-      <div id="debrief-kicker" class="kicker">CARRIER RECOVERY · DEBRIEF</div>
-      <h2 id="debrief-grade">CARRIER WIRE 3 TRAP</h2>
-      <p id="debrief-cause" class="cause">ARRESTED ON CVN-09 VANGUARD · CENTERLINE ±1.2M</p>
-      <div class="stats-grid">
-        <div class="stat">
-          <span class="label">TOUCHDOWN RATE</span>
-          <span id="stat-fpm" class="val">-148 FPM</span>
-        </div>
-        <div class="stat">
-          <span class="label">HOSTILES DOWN</span>
-          <span id="stat-gates" class="val">3 AIR · 2 SHIP</span>
-        </div>
-        <div class="stat">
-          <span class="label">FUEL REMAINING</span>
-          <span id="stat-fuel" class="val">56%</span>
-        </div>
-        <div class="stat">
-          <span class="label">AIRFRAME HULL</span>
-          <span id="stat-hull" class="val">96%</span>
-        </div>
-        <div class="stat">
-          <span class="label">SORTIE TIME</span>
-          <span id="stat-time" class="val">01:34</span>
-        </div>
-        <div class="stat highlight">
-          <span class="label">COMBAT SCORE</span>
-          <span id="stat-score" class="val">6,450</span>
-        </div>
-      </div>
-      <div class="actions">
-        <button id="btn-retry" class="primary">FLY AGAIN [R]</button>
-        <button id="btn-next" class="secondary">NEXT MISSION</button>
-      </div>
-    </div>
-  </div>
-
-  <p id="status" role="status" aria-live="polite"></p>
-  <script type="module" src="./src/main.js"></script>
+<div id="viewport">
+<canvas id="gl-canvas"></canvas><canvas id="hud-canvas"></canvas>
+<div id="quick-controls" class="bar">
+<button class="ch on" data-mission="carrier-scramble">1·起飞拦截</button><button class="ch" data-mission="strait-sead">2·峡湾突防</button><button class="ch" data-mission="fleet-strike">3·舰队决战</button><button class="ch" data-mission="bingo-trap">4·战损迫降</button><button class="ch" data-mission="full-campaign">5·完整战役</button><span class="sep"></span>
+<button class="ch on" data-aircraft="yf29">YF-29 VANGUARD</button><button class="ch" data-aircraft="vx14">VX-14 KESTREL</button><button class="ch" data-aircraft="fa19">FA-19 IRONHAWK</button><span class="sep"></span>
+<button id="btn-flare" class="ch">Z·Flares</button><button id="btn-cam" class="ch">C·Cockpit</button><button id="btn-gear" class="ch">G·Gear</button><button id="btn-flaps" class="ch">F·Flaps 0</button><button id="btn-yoke" class="ch on">M·M-Aim ON</button><button id="btn-mute" class="ch">U·Audio</button>
+</div>
+<div id="launch-banner" class="card hd">
+<div class="kk">CAW-09 · PACIFIC VOLCANIC STRAIT</div>
+<h1>KESTREL HORIZON</h1>
+<p id="launch-desc"></p>
+<div class="pl">MISSION (1-5)</div>
+<div class="mission-picker">
+<button class="mb on" data-brief-mission="carrier-scramble"><b>1·起飞拦截</b><span>4 Jets</span></button><button class="mb" data-brief-mission="strait-sead"><b>2·峡湾突防</b><span>3 SAMs</span></button><button class="mb" data-brief-mission="fleet-strike"><b>3·舰队决战</b><span>CV-77</span></button><button class="mb" data-brief-mission="bingo-trap"><b>4·战损迫降</b><span>Trap</span></button><button class="mb" data-brief-mission="full-campaign"><b>5·完整战役</b><span>Full</span></button>
+</div>
+<div class="pl">AIRFRAME (V)</div>
+<div class="jp">
+<button class="jb on" data-aircraft="yf29"><b>YF-29 VANGUARD</b><span>Interceptor</span></button><button class="jb" data-aircraft="vx14"><b>VX-14 KESTREL</b><span>9.2G Fighter</span></button><button class="jb" data-aircraft="fa19"><b>FA-19 IRONHAWK</b><span>Strike Jet</span></button>
+</div>
+<div class="kg"><span><b>LMB</b> Gun</span><span><b>RMB</b> Fox-2</span><span><b>Z/TAB</b> Flares</span><span><b>MOUSE</b> Fly</span><span><b>SHIFT/X</b> Thr</span><span><b>Q/E·B</b> Yaw/Brk</span><span><b>V/C/G/F</b> Sys</span><span><b>1-5/R/U</b> Ops</span></div>
+<div class="act"><button id="btn-launch" class="pr">弹射起飞·LAUNCH</button><button id="btn-launch-cockpit" class="sc">战损着舰·FINAL</button></div>
+</div>
+<div id="debrief-card" class="card db hd">
+<div id="debrief-kicker" class="kk"></div><h2 id="debrief-grade"></h2><p id="debrief-cause" class="cs"></p>
+<div class="sg">
+<div class="st"><span class="lb">TOUCHDOWN</span><span id="stat-fpm" class="vl"></span></div>
+<div class="st"><span class="lb">HOSTILES</span><span id="stat-gates" class="vl"></span></div>
+<div class="st"><span class="lb">FUEL</span><span id="stat-fuel" class="vl"></span></div>
+<div class="st"><span class="lb">HULL</span><span id="stat-hull" class="vl"></span></div>
+<div class="st"><span class="lb">TIME</span><span id="stat-time" class="vl"></span></div>
+<div class="st hi"><span class="lb">SCORE</span><span id="stat-score" class="vl"></span></div>
+</div>
+<div class="act"><button id="btn-retry" class="pr">FLY AGAIN [R]</button><button id="btn-next" class="sc">NEXT MISSION</button></div>
+</div>
+</div>
+<p id="status" role="status"></p>
+<script type="module" src="./src/main.js"></script>
 </body>
 </html>
