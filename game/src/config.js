@@ -1,4 +1,4 @@
-// Kestrel Horizon — global configuration, world layout, aircraft constants, and visual palettes.
+// Kestrel Horizon V2 — global configuration, 3 selectable combat jets, airfields, carrier, bridge, and palettes.
 
 export const SIM_STEP = 1 / 60;
 export const METERS_TO_FEET = 3.28084;
@@ -11,22 +11,21 @@ export const WORLD = {
   halfSize: 5600,
   seaLevel: 0,
   gravity: 9.81,
-  maxAltitude: 3200,
+  maxAltitude: 3400,
 };
 
 // Two handcrafted airfield strips smoothly graded into the procedural archipelago.
 export const AIRFIELDS = [
   {
     id: 'kestrel',
-    name: 'Kestrel Airfield',
+    name: 'Kestrel Airbase',
     code: 'KSL',
     runwayLabel: '09',
     oppositeLabel: '27',
-    // Center in world meters (X = East, Z = South, Y = Up)
     x: 0,
     z: 0,
     elevation: 15.0,
-    headingDeg: 90, // Runway 09 points East (+X)
+    headingDeg: 90,
     length: 980,
     width: 52,
     islandRadiusX: 980,
@@ -41,7 +40,7 @@ export const AIRFIELDS = [
     x: 1950,
     z: -2450,
     elevation: 18.0,
-    headingDeg: 0, // Runway 36 points North (-Z)
+    headingDeg: 0,
     length: 820,
     width: 46,
     islandRadiusX: 520,
@@ -49,34 +48,144 @@ export const AIRFIELDS = [
   },
 ];
 
-export const AIRCRAFT_SPEC = {
-  mass: 4200, // kg
-  wingArea: 22.5, // m^2
-  airDensity0: 1.225, // kg/m^3
-  maxDryThrust: 38500, // N
-  afterburnerBoost: 1.48, // Multiplier at throttle 1.2
-  baseDrag: 0.024,
-  inducedDragFactor: 0.052,
-  flapLiftBonus: 0.36,
-  flapDragBonus: 0.032,
-  gearDragBonus: 0.028,
-  brakeDragBonus: 0.075,
-  stallAoADeg: 16.5,
-  maxLiftCoeff: 1.55,
-  pitchAuthority: 1.65,
-  rollAuthority: 2.35,
-  yawAuthority: 0.72,
-  dampingPitch: 3.6,
-  dampingRoll: 4.1,
-  dampingYaw: 2.9,
-  maxSafeG: 7.5,
-  fuelBurnDryPerSec: 0.24, // % per sec at 100% dry thrust
-  fuelBurnABMultiplier: 2.75,
-  gearHeight: 1.85,
-  maxTouchdownFpm: 560,
-  greaserFpm: 190,
-  firmFpm: 360,
+// Landable offshore naval carrier CVN-09 SOLSTICE positioned in clear deep fjord water!
+export const CARRIER = {
+  id: 'cvn-09',
+  name: 'CVN-09 Solstice',
+  code: 'CVN',
+  runwayLabel: '09',
+  x: -360,
+  z: -620,
+  elevation: 19.5,
+  headingDeg: 90,
+  length: 315,
+  width: 64,
 };
+
+// Dramatic suspension bridge spanning the Storm Recon fjord canyon channel!
+export const BRIDGE = {
+  x: 2495,
+  z: -1240,
+  headingDeg: 10, // Roadway runs perpendicular (~100 deg) across the north-south canyon
+  deckY: 88,
+  towerHeight: 235,
+  spanLength: 620,
+  towerSpacing: 340,
+  deckWidth: 26,
+};
+
+// Three distinct playable fighter jets with unique 3D airframes, flight models, and MFD blueprints.
+export const AIRCRAFT_CATALOG = [
+  {
+    id: 'kf21',
+    name: 'KF-21 VANGUARD',
+    role: 'STEALTH AIR SUPERIORITY',
+    callsign: 'VANGUARD-1',
+    mass: 4300,
+    wingArea: 23.0,
+    airDensity0: 1.225,
+    maxDryThrust: 41000,
+    afterburnerBoost: 1.52,
+    baseDrag: 0.022,
+    inducedDragFactor: 0.048,
+    flapLiftBonus: 0.36,
+    flapDragBonus: 0.032,
+    gearDragBonus: 0.028,
+    brakeDragBonus: 0.078,
+    stallAoADeg: 17.0,
+    maxLiftCoeff: 1.58,
+    pitchAuthority: 1.72,
+    rollAuthority: 2.48,
+    yawAuthority: 0.76,
+    dampingPitch: 4.1,
+    dampingRoll: 4.6,
+    dampingYaw: 3.2,
+    maxSafeG: 8.2,
+    fuelBurnDryPerSec: 0.23,
+    fuelBurnABMultiplier: 2.65,
+    hullScale: 1.0,
+    gearHeight: 1.85,
+    maxTouchdownFpm: 580,
+    greaserFpm: 195,
+    firmFpm: 370,
+    wingtipOffsetL: [-6.45, 0.04, 1.85],
+    wingtipOffsetR: [6.45, 0.04, 1.85],
+  },
+  {
+    id: 'vx14',
+    name: 'VX-14 KESTREL',
+    role: 'CANARD DELTA INTERCEPTOR',
+    callsign: 'KESTREL-2',
+    mass: 3850,
+    wingArea: 21.8,
+    airDensity0: 1.225,
+    maxDryThrust: 39200,
+    afterburnerBoost: 1.56,
+    baseDrag: 0.021,
+    inducedDragFactor: 0.045,
+    flapLiftBonus: 0.34,
+    flapDragBonus: 0.030,
+    gearDragBonus: 0.026,
+    brakeDragBonus: 0.080,
+    stallAoADeg: 19.0,
+    maxLiftCoeff: 1.64,
+    pitchAuthority: 2.02,
+    rollAuthority: 2.85,
+    yawAuthority: 0.84,
+    dampingPitch: 4.4,
+    dampingRoll: 5.0,
+    dampingYaw: 3.4,
+    maxSafeG: 9.0,
+    fuelBurnDryPerSec: 0.26,
+    fuelBurnABMultiplier: 2.80,
+    hullScale: 0.92,
+    gearHeight: 1.80,
+    maxTouchdownFpm: 540,
+    greaserFpm: 185,
+    firmFpm: 350,
+    wingtipOffsetL: [-6.15, -0.02, 2.35],
+    wingtipOffsetR: [6.15, -0.02, 2.35],
+  },
+  {
+    id: 'a12',
+    name: 'A-12 IRONHAWK',
+    role: 'TWIN-TURBINE STRIKER',
+    callsign: 'IRONHAWK-3',
+    mass: 5150,
+    wingArea: 28.4,
+    airDensity0: 1.225,
+    maxDryThrust: 44500,
+    afterburnerBoost: 1.34,
+    baseDrag: 0.026,
+    inducedDragFactor: 0.042,
+    flapLiftBonus: 0.48,
+    flapDragBonus: 0.038,
+    gearDragBonus: 0.030,
+    brakeDragBonus: 0.090,
+    stallAoADeg: 18.0,
+    maxLiftCoeff: 1.78,
+    pitchAuthority: 1.48,
+    rollAuthority: 1.96,
+    yawAuthority: 0.72,
+    dampingPitch: 4.5,
+    dampingRoll: 4.8,
+    dampingYaw: 3.5,
+    maxSafeG: 7.2,
+    fuelBurnDryPerSec: 0.16,
+    fuelBurnABMultiplier: 2.10,
+    hullScale: 1.35,
+    gearHeight: 1.92,
+    maxTouchdownFpm: 680,
+    greaserFpm: 220,
+    firmFpm: 420,
+    wingtipOffsetL: [-7.35, 0.08, 0.75],
+    wingtipOffsetR: [7.35, 0.08, 0.75],
+  },
+];
+
+export function getAircraftSpec(id) {
+  return AIRCRAFT_CATALOG.find((a) => a.id === id) ?? AIRCRAFT_CATALOG[0];
+}
 
 export const ATMOSPHERE_PRESETS = {
   golden: {
@@ -87,7 +196,7 @@ export const ATMOSPHERE_PRESETS = {
     skyMid: [0.22, 0.46, 0.72],
     skyHorizon: [0.95, 0.68, 0.42],
     fogColor: [0.80, 0.66, 0.54],
-    fogDensity: 0.000145,
+    fogDensity: 0.000142,
     ambientSky: [0.40, 0.52, 0.68],
     ambientGround: [0.22, 0.19, 0.16],
     waterDeep: [0.04, 0.14, 0.24],
@@ -95,7 +204,6 @@ export const ATMOSPHERE_PRESETS = {
     cloudTop: [1.0, 0.94, 0.84],
     cloudBottom: [0.56, 0.49, 0.52],
     sunGlowStrength: 1.0,
-    ambientIntensity: 0.54,
   },
   storm: {
     name: 'Fjord Storm Dusk',
@@ -105,7 +213,7 @@ export const ATMOSPHERE_PRESETS = {
     skyMid: [0.14, 0.23, 0.37],
     skyHorizon: [0.76, 0.41, 0.27],
     fogColor: [0.36, 0.33, 0.39],
-    fogDensity: 0.00021,
+    fogDensity: 0.000205,
     ambientSky: [0.25, 0.32, 0.45],
     ambientGround: [0.13, 0.12, 0.15],
     waterDeep: [0.02, 0.08, 0.14],
@@ -113,7 +221,6 @@ export const ATMOSPHERE_PRESETS = {
     cloudTop: [0.72, 0.58, 0.55],
     cloudBottom: [0.22, 0.24, 0.32],
     sunGlowStrength: 0.85,
-    ambientIntensity: 0.42,
   },
 };
 

@@ -1,6 +1,10 @@
-// Pure WebGL2 3D renderer: Rayleigh/Mie sky dome with backlit procedural cumulus clouds,
-// multi-octave sunlit ocean, PBR-lite world & aircraft with procedural terrain micro-detail,
-// glowing PAPI/ring lights, afterburner plasma plumes, and contrail ribbons.
+// Pure WebGL2 V2 3D Renderer:
+// - Rayleigh/Mie atmospheric sky dome with backlit procedural cumulus clouds
+// - Noise-warped sunlit ocean with Fresnel reflection & golden specular glint
+// - Procedural PBR-textured terrain, riveted fighter jets (KF-21 / VX-14 / A-12), weathered airbases,
+//   landable CVN-09 Solstice aircraft carrier, and Storm Fjord Suspension Bridge
+// - Translucent phosphor-green 3D HUD combiner glass in Cockpit View
+// - Volumetric Mach-diamond afterburner plumes, target gate halos, and wispy contrails.
 
 import { AIRFIELDS, ATMOSPHERE_PRESETS, CAMERA_MODES, WORLD } from './config.js';
 import {
@@ -13,15 +17,18 @@ import {
   quatMul,
   v3Norm,
 } from './math3d.js';
-import { buildAircraftMeshes, VERTEX_STRIDE } from './aircraftMesh.js';
+import { buildAllAircraftMeshes, VERTEX_STRIDE } from './aircraftMesh.js';
 import {
   buildAirfieldsMesh,
+  buildBridgeMesh,
+  buildCarrierMesh,
   buildRingGateMesh,
   buildTerrainMesh,
   buildTrailVertices,
   buildUnitLampMesh,
   computePapiLamps,
 } from './worldMesh.js';
+import { createProceduralTextures } from './textures.js';
 
 const SKY_VS = `#version 300 es
 precision highp float;
@@ -97,14 +104,12 @@ void main() {
   float horizonBand = exp(-abs(dir.y) * 9.0);
   sky += uSkyHorizon * horizonBand * 0.22;
 
-  // Volumetric-feel layered backlit cumulus & high cirrus cloud deck
   if (dir.y > 0.015) {
     vec2 cloudUV = dir.xz / (dir.y + 0.16) * 0.82 + vec2(uTime * 0.0035, -uTime * 0.0022);
     float baseC = fbm(cloudUV * 1.55);
     float detailC = fbm(cloudUV * 3.4 + vec2(4.2, -2.1));
     float density = smoothstep(0.47, 0.78, baseC * 0.74 + detailC * 0.26);
 
-    // Directional sun shading sample along sun ray for golden sunlit cloud edges!
     vec2 sunStep = sunD.xz / (sunD.y + 0.35) * 0.11;
     float lightSample = fbm((cloudUV + sunStep) * 1.55);
     float lit = clamp((baseC - lightSample) * 2.6 + 0.56, 0.0, 1.0);
@@ -113,7 +118,6 @@ void main() {
     vec3 cCol = mix(uCloudBottom, uCloudTop, lit);
     cCol += uSunColor * silverLining;
 
-    // Fade cloud deck gracefully into horizon haze
     float horizonFade = smoothstep(0.015, 0.16, dir.y) * smoothstep(0.96, 0.55, dir.y);
     sky = mix(sky, cCol, density * horizonFade * 0.84);
   }
@@ -151,7 +155,6 @@ uniform vec3 uFogColor;
 uniform float uFogDensity;
 uniform float uTime;
 
-// Multi-directional noise-warped ocean wave normal (100% organic, zero regular striping!)
 float waterHash(vec2 p) {
   p = fract(p * vec2(127.1, 311.7));
   p += dot(p, p + 34.23);
@@ -169,13 +172,13 @@ float waterNoise(vec2 p) {
 }
 
 vec3 waveNormal(vec2 p, float t, float dist) {
-  float att = 1.0 - smoothstep(220.0, 1600.0, dist);
-  float nA = waterNoise(p * 0.018 + vec2(t * 0.12, -t * 0.08));
-  float nB = waterNoise(p * 0.052 + vec2(-t * 0.18, t * 0.15));
-  float nC = waterNoise(p * 0.135 + vec2(t * 0.25, t * 0.21));
-  float nx = (nA - 0.5) * 0.075 + (nB - 0.5) * 0.055 * att + (nC - 0.5) * 0.035 * att;
-  float nz = (waterNoise(p * 0.018 + vec2(4.1 + t * 0.11, 2.3 - t * 0.09)) - 0.5) * 0.075
-           + (waterNoise(p * 0.052 + vec2(7.3 - t * 0.16, 1.7 + t * 0.14)) - 0.5) * 0.055 * att;
+  float att = 1.0 - smoothstep(220.0, 1650.0, dist);
+  float nA = waterNoise(p * 0.018 + vec2(t * 0.14, -t * 0.09));
+  float nB = waterNoise(p * 0.055 + vec2(-t * 0.20, t * 0.16));
+  float nC = waterNoise(p * 0.140 + vec2(t * 0.28, t * 0.22));
+  float nx = (nA - 0.5) * 0.075 + (nB - 0.5) * 0.055 * att + (nC - 0.5) * 0.036 * att;
+  float nz = (waterNoise(p * 0.018 + vec2(4.1 + t * 0.12, 2.3 - t * 0.10)) - 0.5) * 0.075
+           + (waterNoise(p * 0.055 + vec2(7.3 - t * 0.18, 1.7 + t * 0.15)) - 0.5) * 0.055 * att;
   return normalize(vec3(-nx, 1.0, -nz));
 }
 
@@ -186,7 +189,6 @@ void main() {
   vec3 L = normalize(uSunDir);
 
   vec3 N = waveNormal(vWorldPos.xz, uTime, dist);
-
   float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
   float shoal = smoothstep(2800.0, 320.0, length(vWorldPos.xz)) * 0.48;
   vec3 baseWater = mix(uWaterDeep, uWaterShallow, shoal);
@@ -213,6 +215,7 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNorm;
 layout(location = 2) in vec3 aColor;
 layout(location = 3) in vec2 aMat;
+layout(location = 4) in vec2 aUv;
 
 uniform mat4 uModel;
 uniform mat4 uViewProj;
@@ -221,6 +224,7 @@ out vec3 vWorldPos;
 out vec3 vNorm;
 out vec3 vColor;
 out vec2 vMat;
+out vec2 vUv;
 
 void main() {
   vec4 wp = uModel * vec4(aPos, 1.0);
@@ -228,6 +232,7 @@ void main() {
   vNorm = normalize(mat3(uModel) * aNorm);
   vColor = aColor;
   vMat = aMat;
+  vUv = aUv;
   gl_Position = uViewProj * wp;
 }`;
 
@@ -237,6 +242,7 @@ in vec3 vWorldPos;
 in vec3 vNorm;
 in vec3 vColor;
 in vec2 vMat;
+in vec2 vUv;
 out vec4 fragColor;
 
 uniform vec3 uCamPos;
@@ -248,24 +254,8 @@ uniform vec3 uFogColor;
 uniform float uFogDensity;
 uniform vec3 uTint;
 uniform float uFogScale;
-uniform float uTerrainDetail;
-
-float hash21(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
-}
-
-float noise2(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
-    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
-    f.y
-  );
-}
+uniform int uTexMode;
+uniform sampler2D uDetailTex;
 
 void main() {
   vec3 N = normalize(vNorm);
@@ -275,25 +265,36 @@ void main() {
   vec3 V = toCam / max(dist, 0.001);
 
   vec3 base = vColor * uTint;
+  float gloss = vMat.x;
+  float em = vMat.y;
 
-  // Procedural world-space micro-detail for alpine terrain (non-periodic granite mottling, pine grain, shoreline rim)
-  if (uTerrainDetail > 0.5) {
-    float n1 = noise2(vWorldPos.xz * 0.024);
-    float n2 = noise2(vWorldPos.xz * 0.078 + vec2(3.7, 1.9));
-    float n3 = noise2(vWorldPos.xz * 0.19 + vec2(vWorldPos.y * 0.03, -2.4));
+  // Apply procedural PBR detail texture based on surface type
+  if (uTexMode == 1) {
+    // Terrain: dual-scale granite/pine/snow micro-albedo + subtle shoreline foam!
+    vec3 tNear = texture(uDetailTex, vUv).rgb;
+    vec3 tFar = texture(uDetailTex, vUv * 0.24).rgb;
+    float detailMix = mix(tNear.r, tFar.r, smoothstep(420.0, 2600.0, dist));
     float slope = 1.0 - clamp(N.y, 0.0, 1.0);
+    float contrast = mix(0.68, 1.12, smoothstep(0.16, 0.48, slope));
+    base *= mix(1.0, detailMix * 1.24, contrast * 0.72);
 
-    // Organic alpine rock & conifer canopy detail (zero periodic banding!)
-    float rockGrain = 0.78 + 0.36 * (n1 * 0.45 + n2 * 0.35 + n3 * 0.20);
-    float pineGrain = 0.85 + 0.28 * (n1 * 0.55 + n2 * 0.45);
-    base *= mix(pineGrain, rockGrain, smoothstep(0.18, 0.48, slope));
+    // Subtle crisp alpine shoreline foam rim
+    float shore = smoothstep(2.4, 0.15, abs(vWorldPos.y - 0.65)) * smoothstep(0.0, 0.65, vWorldPos.y);
+    base = mix(base, vec3(0.86, 0.91, 0.93), shore * 0.44);
 
-    // Delicate shoreline foam right above sea level
-    float shore = smoothstep(2.6, 0.15, abs(vWorldPos.y - 0.7)) * smoothstep(0.0, 0.7, vWorldPos.y);
-    base = mix(base, vec3(0.86, 0.91, 0.93), shore * 0.42);
-
-    vec3 microN = vec3((n2 - 0.5) * 0.18, 0.0, (n3 - 0.5) * 0.18);
-    N = normalize(N + microN * (1.0 - smoothstep(350.0, 2200.0, dist)));
+    // Subtle micro-normal relief from texture derivatives
+    float bump = (tNear.r - 0.78) * 0.34 * (1.0 - smoothstep(350.0, 2100.0, dist));
+    N = normalize(N + vec3(bump, 0.0, -bump * 0.7));
+  } else if (uTexMode == 2 && em < 0.5) {
+    // Fighter aircraft metallic riveted panel skin (keeps canopy glass & nav lights clean!)
+    vec3 skin = texture(uDetailTex, vUv).rgb;
+    float skinStrength = gloss > 0.88 ? 0.10 : 0.68;
+    base *= mix(1.0, skin.r * 1.18, skinStrength);
+    gloss = clamp(gloss * (0.85 + skin.r * 0.25), 0.0, 1.0);
+  } else if (uTexMode == 3) {
+    // Weathered asphalt runway & carrier non-skid flight deck
+    vec3 deck = texture(uDetailTex, vUv).rgb;
+    base *= mix(1.0, deck.r * 1.22, 0.78);
   }
 
   float ndl = max(dot(N, L), 0.0);
@@ -302,16 +303,14 @@ void main() {
 
   vec3 lit = base * (hemi * 0.84 + uSunColor * (ndl * 0.96 + wrapDiff * 0.15));
 
-  float gloss = vMat.x;
   if (gloss > 0.02) {
     vec3 H = normalize(L + V);
-    float specPow = mix(14.0, 96.0, gloss);
-    float spec = pow(max(dot(N, H), 0.0), specPow) * gloss * 1.15;
-    float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * gloss * 0.35;
+    float specPow = mix(14.0, 112.0, gloss);
+    float spec = pow(max(dot(N, H), 0.0), specPow) * gloss * 1.22;
+    float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * gloss * 0.38;
     lit += uSunColor * spec + uAmbientSky * rim;
   }
 
-  float em = vMat.y;
   lit += base * em;
 
   float fogF = (1.0 - exp(-pow(dist * uFogDensity, 1.42))) * uFogScale;
@@ -408,6 +407,8 @@ function createLitVao(gl, data, indices = null) {
   gl.vertexAttribPointer(2, 3, gl.FLOAT, false, stride, 24);
   gl.enableVertexAttribArray(3);
   gl.vertexAttribPointer(3, 2, gl.FLOAT, false, stride, 36);
+  gl.enableVertexAttribArray(4);
+  gl.vertexAttribPointer(4, 2, gl.FLOAT, false, stride, 44);
 
   let ibo = null;
   let count = data.length / VERTEX_STRIDE;
@@ -419,49 +420,6 @@ function createLitVao(gl, data, indices = null) {
   }
   gl.bindVertexArray(null);
   return { vao, vbo, ibo, count, indexed: Boolean(indices) };
-}
-
-function invertMat4(m) {
-  const out = new Float32Array(16);
-  const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3];
-  const a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7];
-  const a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11];
-  const a30 = m[12], a31 = m[13], a32 = m[14], a33 = m[15];
-
-  const b00 = a00 * a11 - a01 * a10;
-  const b01 = a00 * a12 - a02 * a10;
-  const b02 = a00 * a13 - a03 * a10;
-  const b03 = a01 * a12 - a02 * a11;
-  const b04 = a01 * a13 - a03 * a11;
-  const b05 = a02 * a13 - a03 * a12;
-  const b06 = a20 * a31 - a21 * a30;
-  const b07 = a20 * a32 - a22 * a30;
-  const b08 = a20 * a33 - a23 * a30;
-  const b09 = a21 * a32 - a22 * a31;
-  const b10 = a21 * a33 - a23 * a31;
-  const b11 = a22 * a33 - a23 * a32;
-
-  let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
-  if (Math.abs(det) < 1e-8) return mat4Identity(out);
-  det = 1 / det;
-
-  out[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
-  out[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
-  out[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
-  out[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
-  out[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
-  out[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
-  out[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
-  out[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
-  out[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
-  out[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
-  out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
-  out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
-  out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
-  out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
-  out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
-  out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
-  return out;
 }
 
 export class FlightRenderer {
@@ -477,6 +435,7 @@ export class FlightRenderer {
     if (!gl) throw new Error('WebGL2 is required to run Kestrel Horizon.');
     this.gl = gl;
 
+    this.textures = createProceduralTextures(gl);
     this.initPrograms();
     this.initStaticGeometry();
     this.identityMat = mat4Identity();
@@ -531,7 +490,8 @@ export class FlightRenderer {
       fogDensity: gl.getUniformLocation(this.litProg, 'uFogDensity'),
       tint: gl.getUniformLocation(this.litProg, 'uTint'),
       fogScale: gl.getUniformLocation(this.litProg, 'uFogScale'),
-      terrainDetail: gl.getUniformLocation(this.litProg, 'uTerrainDetail'),
+      texMode: gl.getUniformLocation(this.litProg, 'uTexMode'),
+      detailTex: gl.getUniformLocation(this.litProg, 'uDetailTex'),
     };
 
     this.uAdd = {
@@ -576,21 +536,38 @@ export class FlightRenderer {
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
     gl.bindVertexArray(null);
 
-    const terrain = buildTerrainMesh(230);
+    const terrain = buildTerrainMesh(232);
     this.terrainMesh = createLitVao(gl, terrain.verts, terrain.indices);
-    this.airfieldsMesh = createLitVao(gl, buildAirfieldsMesh());
+
+    const airfields = buildAirfieldsMesh();
+    this.airfieldsDeckMesh = createLitVao(gl, airfields.deck);
+    this.airfieldsPropsMesh = createLitVao(gl, airfields.props);
+
+    const carrier = buildCarrierMesh();
+    this.carrierDeckMesh = createLitVao(gl, carrier.deck);
+    this.carrierHullMesh = createLitVao(gl, carrier.hull);
+
+    this.bridgeMesh = createLitVao(gl, buildBridgeMesh());
+
     const ringParts = buildRingGateMesh();
     this.ringSolidMesh = createLitVao(gl, ringParts.solid);
     this.ringGlowMesh = createLitVao(gl, ringParts.glow);
     this.lampMesh = createLitVao(gl, buildUnitLampMesh());
 
-    const acParts = buildAircraftMeshes();
-    this.acBodyMesh = createLitVao(gl, acParts.body);
-    this.acGearMesh = createLitVao(gl, acParts.gear);
-    this.acFlapsMesh = createLitVao(gl, acParts.flaps);
-    this.acBurnerOuter = createLitVao(gl, acParts.burnerOuter);
-    this.acBurnerCore = createLitVao(gl, acParts.burnerCore);
-    this.cockpitMesh = createLitVao(gl, acParts.cockpit);
+    // Build all 3 selectable fighter jets + 3D cockpit
+    const allAc = buildAllAircraftMeshes();
+    this.jetMeshes = {};
+    for (const [id, parts] of Object.entries(allAc.jets)) {
+      this.jetMeshes[id] = {
+        body: createLitVao(gl, parts.body),
+        gear: createLitVao(gl, parts.gear),
+        flaps: createLitVao(gl, parts.flaps),
+        burnerOuter: createLitVao(gl, parts.burnerOuter),
+        burnerCore: createLitVao(gl, parts.burnerCore),
+      };
+    }
+    this.cockpitMesh = createLitVao(gl, allAc.cockpit);
+    this.cockpitGlassMesh = createLitVao(gl, allAc.cockpitGlass);
 
     this.trailVao = gl.createVertexArray();
     gl.bindVertexArray(this.trailVao);
@@ -611,12 +588,17 @@ export class FlightRenderer {
     this.gl.viewport(0, 0, width, height);
   }
 
-  drawLit(mesh, modelMat, tint = [1, 1, 1], fogScale = 1.0, terrainDetail = 0.0) {
+  drawLit(mesh, modelMat, tint = [1, 1, 1], fogScale = 1.0, texMode = 0, texture = null) {
     const gl = this.gl;
     gl.uniformMatrix4fv(this.uLit.model, false, modelMat);
     gl.uniform3fv(this.uLit.tint, tint);
     gl.uniform1f(this.uLit.fogScale, fogScale);
-    gl.uniform1f(this.uLit.terrainDetail, terrainDetail);
+    gl.uniform1i(this.uLit.texMode, texMode);
+    if (texture) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.uniform1i(this.uLit.detailTex, 0);
+    }
     gl.bindVertexArray(mesh.vao);
     if (mesh.indexed) {
       gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
@@ -625,11 +607,11 @@ export class FlightRenderer {
     }
   }
 
-  render(camera, ac, mission, timeSec) {
+  render(camera, ac, mission, timeSec, renderPos = ac.pos, renderQuat = ac.quat) {
     const gl = this.gl;
     const preset = ATMOSPHERE_PRESETS[mission.def.atmosphere] ?? ATMOSPHERE_PRESETS.golden;
     const sunDir = v3Norm(preset.sunDir);
-    const invVP = invertMat4(camera.viewProj);
+    const jet = this.jetMeshes[ac.aircraftId] ?? this.jetMeshes.kf21;
 
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
@@ -639,7 +621,7 @@ export class FlightRenderer {
     // 1. Atmospheric Sky Dome with Backlit Cumulus Clouds
     gl.depthMask(false);
     gl.useProgram(this.skyProg);
-    gl.uniformMatrix4fv(this.uSky.invVP, false, invVP);
+    gl.uniformMatrix4fv(this.uSky.invVP, false, camera.invViewProj);
     gl.uniform3fv(this.uSky.camPos, camera.pos);
     gl.uniform3fv(this.uSky.sunDir, sunDir);
     gl.uniform3fv(this.uSky.sunColor, preset.sunColor);
@@ -654,7 +636,7 @@ export class FlightRenderer {
     gl.drawArrays(gl.TRIANGLES, 0, 6);
     gl.depthMask(true);
 
-    // 2. Animated Sunlit Fjord Ocean
+    // 2. Animated Sunlit Ocean
     gl.useProgram(this.waterProg);
     gl.uniformMatrix4fv(this.uWater.vp, false, camera.viewProj);
     gl.uniform3fv(this.uWater.camPos, camera.pos);
@@ -670,7 +652,7 @@ export class FlightRenderer {
     gl.bindVertexArray(this.waterVao);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
 
-    // 3. Lit World Geometry
+    // 3. Textured Lit World Geometry
     gl.useProgram(this.litProg);
     gl.uniformMatrix4fv(this.uLit.vp, false, camera.viewProj);
     gl.uniform3fv(this.uLit.camPos, camera.pos);
@@ -681,16 +663,22 @@ export class FlightRenderer {
     gl.uniform3fv(this.uLit.fogColor, preset.fogColor);
     gl.uniform1f(this.uLit.fogDensity, preset.fogDensity);
 
-    // Terrain (with procedural world-space rock/pine/shoreline micro-detail!) & Airfields
-    this.drawLit(this.terrainMesh, this.identityMat, [1, 1, 1], 1.0, 1.0);
-    this.drawLit(this.airfieldsMesh, this.identityMat, [1, 1, 1], 1.0, 0.0);
+    // Textured alpine terrain
+    this.drawLit(this.terrainMesh, this.identityMat, [1, 1, 1], 1.0, 1, this.textures.terrain);
+    // Weathered textured runways & carrier deck
+    this.drawLit(this.airfieldsDeckMesh, this.identityMat, [1, 1, 1], 1.0, 3, this.textures.runway);
+    this.drawLit(this.carrierDeckMesh, this.identityMat, [1, 1, 1], 1.0, 3, this.textures.runway);
+    // Airbase buildings, markings, carrier hull/island, and Storm Fjord Suspension Bridge
+    this.drawLit(this.airfieldsPropsMesh, this.identityMat, [1, 1, 1], 1.0, 0);
+    this.drawLit(this.carrierHullMesh, this.identityMat, [1, 1, 1], 1.0, 2, this.textures.aircraft);
+    this.drawLit(this.bridgeMesh, this.identityMat, [1, 1, 1], 1.0, 0);
 
-    // Live 4-lamp PAPI glideslope beacons at each airfield
+    // Live 4-lamp PAPI glideslope indicators at each airfield
     for (const field of AIRFIELDS) {
-      const { lamps } = computePapiLamps(field, ac.pos);
+      const { lamps } = computePapiLamps(field, renderPos);
       for (const lamp of lamps) {
         mat4FromRTS([0, 0, 0, 1], lamp.pos, [3.4, 2.5, 3.4], this.tempModel);
-        this.drawLit(this.lampMesh, this.tempModel, lamp.color, 0.28, 0.0);
+        this.drawLit(this.lampMesh, this.tempModel, lamp.color, 0.28, 0);
       }
     }
 
@@ -704,41 +692,51 @@ export class FlightRenderer {
       const qSpin = quatFromAxisAngle([0, 0, 1], timeSec * (isNext ? 0.55 : 0.2));
       const qRing = quatMul(qBase, qSpin);
       mat4FromRTS(qRing, [r.x, r.y, r.z], [r.radius * pulse, r.radius * pulse, r.radius * pulse], this.tempModel);
-      const tint = isNext ? [1.0, 0.98, 0.92] : [0.45, 0.70, 0.85];
-      this.drawLit(this.ringSolidMesh, this.tempModel, tint, 0.42, 0.0);
+      const tint = isNext ? [1.0, 0.98, 0.92] : [0.40, 0.78, 0.65];
+      this.drawLit(this.ringSolidMesh, this.tempModel, tint, 0.42, 0);
     }
 
-    // Player Aircraft or 3D Cockpit Interior
-    const acModel = mat4FromRTS(ac.quat, ac.pos, [1, 1, 1], new Float32Array(16));
+    // Player Aircraft (using interpolated renderPos & renderQuat for silky 144Hz/240Hz motion!)
+    const acModel = mat4FromRTS(renderQuat, renderPos, [1, 1, 1], new Float32Array(16));
     if (camera.mode === CAMERA_MODES.COCKPIT) {
-      this.drawLit(this.cockpitMesh, acModel, [1, 1, 1], 0.0, 0.0);
+      this.drawLit(this.cockpitMesh, acModel, [1, 1, 1], 0.0, 2, this.textures.aircraft);
     } else {
-      this.drawLit(this.acBodyMesh, acModel, [1, 1, 1], 0.50, 0.0);
+      this.drawLit(jet.body, acModel, [1, 1, 1], 0.48, 2, this.textures.aircraft);
       if (ac.gearPos > 0.03) {
         const gearLocal = mat4FromRTS([0, 0, 0, 1], [0, (1 - ac.gearPos) * 1.15, 0], [1, ac.gearPos, 1]);
         const gearWorld = mat4Mul(acModel, gearLocal);
-        this.drawLit(this.acGearMesh, gearWorld, [1, 1, 1], 0.50, 0.0);
+        this.drawLit(jet.gear, gearWorld, [1, 1, 1], 0.48, 0);
       }
       if (ac.flapPos > 0.03) {
-        // Hinge flaps smoothly downward around the wing trailing edge pivot (z = 2.15)
+        const pivotZ = ac.aircraftId === 'vx14' ? 2.85 : ac.aircraftId === 'a12' ? 1.48 : 2.15;
         const angle = degToRad(ac.flapPos * 24);
         const flapQ = quatFromAxisAngle([1, 0, 0], -angle);
-        const toPivot = mat4FromRTS([0, 0, 0, 1], [0, -0.06, 2.15], [1, 1, 1]);
+        const toPivot = mat4FromRTS([0, 0, 0, 1], [0, -0.06, pivotZ], [1, 1, 1]);
         const rotPivot = mat4FromRTS(flapQ, [0, 0, 0], [1, 1, 1]);
-        const fromPivot = mat4FromRTS([0, 0, 0, 1], [0, 0.06, -2.15], [1, 1, 1]);
+        const fromPivot = mat4FromRTS([0, 0, 0, 1], [0, 0.06, -pivotZ], [1, 1, 1]);
         const flapLocal = mat4Mul(toPivot, mat4Mul(rotPivot, fromPivot));
         const flapWorld = mat4Mul(acModel, flapLocal);
-        this.drawLit(this.acFlapsMesh, flapWorld, [1, 1, 1], 0.50, 0.0);
+        this.drawLit(jet.flaps, flapWorld, [1, 1, 1], 0.48, 2, this.textures.aircraft);
       }
     }
 
-    // 4. Additive Volumetric Glow Pass (Ring Halos & Afterburner Plumes)
+    // 4. Additive & Translucent Pass (HUD Combiner Glass, Ring Halos, Mach-Diamond Afterburners)
     gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
     gl.depthMask(false);
     gl.useProgram(this.addProg);
     gl.uniformMatrix4fv(this.uAdd.vp, false, camera.viewProj);
 
+    // Translucent phosphor-green HUD combiner glass in Cockpit View
+    if (camera.mode === CAMERA_MODES.COCKPIT) {
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.uniformMatrix4fv(this.uAdd.model, false, acModel);
+      gl.uniform3fv(this.uAdd.tint, [0.22, 0.96, 0.52]);
+      gl.uniform1f(this.uAdd.alpha, 0.09);
+      gl.bindVertexArray(this.cockpitGlassMesh.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, this.cockpitGlassMesh.count);
+    }
+
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
     for (let i = mission.activeRingIndex; i < Math.min(rings.length, mission.activeRingIndex + 3); i++) {
       const r = rings[i];
       const isNext = i === mission.activeRingIndex;
@@ -746,29 +744,30 @@ export class FlightRenderer {
       const pulse = isNext ? 1.0 + Math.sin(timeSec * 4.2) * 0.035 : 0.94;
       mat4FromRTS(qRing, [r.x, r.y, r.z], [r.radius * pulse, r.radius * pulse, r.radius * pulse], this.tempModel);
       gl.uniformMatrix4fv(this.uAdd.model, false, this.tempModel);
-      gl.uniform3fv(this.uAdd.tint, isNext ? [1.0, 0.85, 0.45] : [0.35, 0.78, 1.0]);
+      gl.uniform3fv(this.uAdd.tint, isNext ? [0.45, 1.0, 0.65] : [0.28, 0.85, 0.72]);
       gl.uniform1f(this.uAdd.alpha, isNext ? 0.24 : 0.10);
       gl.bindVertexArray(this.ringGlowMesh.vao);
       gl.drawArrays(gl.TRIANGLES, 0, this.ringGlowMesh.count);
     }
 
+    // Multi-ring Mach-diamond afterburner plumes
     if (camera.mode !== CAMERA_MODES.COCKPIT && ac.throttle > 0.25 && ac.fuel > 0) {
-      const flicker = 0.94 + Math.sin(timeSec * 48.0) * 0.06;
-      const flameLen = (0.35 + ac.throttle * 0.78) * flicker;
-      const flameRad = 0.75 + Math.max(0, ac.throttle - 0.8) * 0.45;
+      const flicker = 0.95 + Math.sin(timeSec * 52.0) * 0.05;
+      const flameLen = (0.36 + ac.throttle * 0.76) * flicker;
+      const flameRad = 0.78 + Math.max(0, ac.throttle - 0.8) * 0.42;
       const localBurn = mat4FromRTS([0, 0, 0, 1], [0, 0, 0], [flameRad, flameRad, flameLen]);
       const burnWorld = mat4Mul(acModel, localBurn);
 
       gl.uniformMatrix4fv(this.uAdd.model, false, burnWorld);
-      gl.uniform3fv(this.uAdd.tint, ac.afterburnerActive ? [1.0, 0.55, 0.18] : [1.0, 0.42, 0.14]);
-      gl.uniform1f(this.uAdd.alpha, ac.afterburnerActive ? 0.68 : 0.36);
-      gl.bindVertexArray(this.acBurnerOuter.vao);
-      gl.drawArrays(gl.TRIANGLES, 0, this.acBurnerOuter.count);
+      gl.uniform3fv(this.uAdd.tint, ac.afterburnerActive ? [1.0, 0.56, 0.16] : [1.0, 0.42, 0.14]);
+      gl.uniform1f(this.uAdd.alpha, ac.afterburnerActive ? 0.68 : 0.34);
+      gl.bindVertexArray(jet.burnerOuter.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, jet.burnerOuter.count);
 
-      gl.uniform3fv(this.uAdd.tint, [0.80, 0.94, 1.0]);
-      gl.uniform1f(this.uAdd.alpha, ac.afterburnerActive ? 0.82 : 0.40);
-      gl.bindVertexArray(this.acBurnerCore.vao);
-      gl.drawArrays(gl.TRIANGLES, 0, this.acBurnerCore.count);
+      gl.uniform3fv(this.uAdd.tint, [0.76, 0.94, 1.0]);
+      gl.uniform1f(this.uAdd.alpha, ac.afterburnerActive ? 0.88 : 0.42);
+      gl.bindVertexArray(jet.burnerCore.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, jet.burnerCore.count);
     }
 
     // 5. Delicate Wingtip Vapor Contrails

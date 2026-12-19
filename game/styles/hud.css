@@ -1,4 +1,4 @@
-/* Kestrel Horizon — crisp dark-slate aviation HUD overlay styles */
+/* Kestrel Horizon V2 — Military Combat Phosphor-Green & Amber HUD Overlay Styles */
 
 * {
   box-sizing: border-box;
@@ -11,8 +11,8 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #0a1424;
-  color: #e8f7f5;
+  background: #06100a;
+  color: #e6fff0;
   font-family: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
 }
 
@@ -47,13 +47,13 @@ body {
 
 .hud-bar {
   position: absolute;
-  top: 76px;
+  top: 80px;
   left: 18px;
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
   align-items: center;
-  max-width: 256px;
+  max-width: 286px;
   z-index: 10;
 }
 
@@ -64,49 +64,49 @@ body {
 .hud-bar .sep {
   width: 100%;
   height: 1px;
-  background: rgba(84, 240, 210, 0.18);
+  background: rgba(52, 255, 120, 0.20);
   margin: 2px 0;
 }
 
 .chip {
   appearance: none;
-  border: 1px solid rgba(84, 240, 210, 0.34);
-  background: rgba(8, 17, 29, 0.72);
-  color: #b7e8df;
+  border: 1px solid rgba(52, 255, 120, 0.36);
+  background: rgba(5, 14, 10, 0.78);
+  color: #a6f5c2;
   font-family: "Consolas", "SFMono-Regular", monospace;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.03em;
   padding: 4px 7px;
-  border-radius: 5px;
+  border-radius: 4px;
   cursor: pointer;
   transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
 .chip:hover {
-  background: rgba(18, 42, 62, 0.88);
-  border-color: #54f0d2;
+  background: rgba(14, 44, 26, 0.90);
+  border-color: #34ff78;
   color: #ffffff;
 }
 
 .chip.active {
-  background: rgba(20, 74, 76, 0.88);
-  border-color: #54f0d2;
+  background: rgba(16, 68, 36, 0.92);
+  border-color: #34ff78;
   color: #ffffff;
-  box-shadow: 0 0 10px rgba(84, 240, 210, 0.28);
+  box-shadow: 0 0 10px rgba(52, 255, 120, 0.26);
 }
 
 .overlay-card {
   position: absolute;
   left: 50%;
-  top: 45%;
+  top: 46%;
   transform: translate(-50%, -50%);
-  width: min(560px, calc(100% - 40px));
-  padding: 24px 28px;
-  border-radius: 14px;
-  background: linear-gradient(165deg, rgba(8, 17, 29, 0.90), rgba(11, 24, 38, 0.88));
-  border: 1.5px solid rgba(84, 240, 210, 0.48);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  width: min(600px, calc(100% - 40px));
+  padding: 22px 26px;
+  border-radius: 12px;
+  background: linear-gradient(165deg, rgba(5, 14, 10, 0.92), rgba(7, 20, 14, 0.90));
+  border: 1.5px solid rgba(52, 255, 120, 0.52);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(52, 255, 120, 0.14);
   backdrop-filter: blur(8px);
   z-index: 20;
   text-align: center;
@@ -122,7 +122,7 @@ body {
 }
 
 .overlay-card.failed {
-  border-color: rgba(255, 86, 86, 0.72);
+  border-color: rgba(255, 42, 60, 0.78);
 }
 
 .overlay-card.hidden {
@@ -134,101 +134,140 @@ body {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.16em;
-  color: #ffbe42;
+  color: #ffb000;
   margin-bottom: 6px;
 }
 
 .overlay-card h1,
 .overlay-card h2 {
   margin: 0 0 8px;
-  font-size: 30px;
+  font-size: 29px;
   font-weight: 800;
   letter-spacing: 0.08em;
-  color: #ffffff;
-  text-shadow: 0 2px 16px rgba(62, 238, 255, 0.25);
+  color: #eafff2;
+  text-shadow: 0 2px 16px rgba(52, 255, 120, 0.28);
 }
 
 .overlay-card.failed h2 {
-  color: #ff7070;
+  color: #ff5666;
 }
 
 .overlay-card p {
-  margin: 0 0 16px;
-  font-size: 13.5px;
-  line-height: 1.48;
-  color: #b7d7de;
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.46;
+  color: #b4dec4;
 }
 
 .overlay-card p.cause {
   font-family: "Consolas", "SFMono-Regular", monospace;
-  font-size: 12px;
+  font-size: 11.5px;
   letter-spacing: 0.05em;
-  color: #6ef7d2;
-  margin-bottom: 18px;
+  color: #34ff78;
+  margin-bottom: 16px;
 }
 
 .overlay-card.failed p.cause {
-  color: #ff9c8a;
+  color: #ff8e96;
+}
+
+.jet-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.jet-btn {
+  appearance: none;
+  border: 1px solid rgba(52, 255, 120, 0.32);
+  background: rgba(6, 16, 11, 0.82);
+  border-radius: 7px;
+  padding: 8px 6px;
+  color: #b2ebd0;
+  cursor: pointer;
+  text-align: center;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.jet-btn b {
+  display: block;
+  font-family: "Consolas", "SFMono-Regular", monospace;
+  font-size: 11.5px;
+  color: #eafff2;
+  margin-bottom: 2px;
+}
+
+.jet-btn span {
+  display: block;
+  font-size: 10px;
+  color: #7cc49b;
+}
+
+.jet-btn.active {
+  border-color: #34ff78;
+  background: rgba(16, 62, 34, 0.88);
+  box-shadow: 0 0 12px rgba(52, 255, 120, 0.24);
 }
 
 .key-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 14px;
+  gap: 7px 14px;
   text-align: left;
-  padding: 12px 14px;
-  margin-bottom: 18px;
-  border-radius: 9px;
-  background: rgba(5, 11, 20, 0.7);
-  border: 1px solid rgba(84, 240, 210, 0.2);
-  font-size: 12px;
-  color: #c7e6e4;
+  padding: 11px 14px;
+  margin-bottom: 16px;
+  border-radius: 8px;
+  background: rgba(3, 10, 7, 0.78);
+  border: 1px solid rgba(52, 255, 120, 0.22);
+  font-size: 11.5px;
+  color: #bce6cc;
 }
 
 .key-grid b {
   font-family: "Consolas", "SFMono-Regular", monospace;
-  color: #ffbe42;
+  color: #ffb000;
   margin-right: 6px;
 }
 
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 20px;
+  gap: 9px;
+  margin-bottom: 18px;
 }
 
 .stat {
-  background: rgba(5, 12, 22, 0.78);
-  border: 1px solid rgba(84, 240, 210, 0.24);
-  border-radius: 9px;
-  padding: 10px 8px;
+  background: rgba(4, 11, 8, 0.84);
+  border: 1px solid rgba(52, 255, 120, 0.26);
+  border-radius: 8px;
+  padding: 9px 7px;
 }
 
 .stat.highlight {
-  border-color: rgba(255, 190, 66, 0.65);
-  background: rgba(34, 24, 9, 0.62);
+  border-color: rgba(255, 176, 0, 0.72);
+  background: rgba(32, 22, 6, 0.65);
 }
 
 .stat .label {
   display: block;
   font-family: "Consolas", "SFMono-Regular", monospace;
-  font-size: 10px;
+  font-size: 9.5px;
   letter-spacing: 0.08em;
-  color: #8ab4be;
+  color: #80bf98;
   margin-bottom: 4px;
 }
 
 .stat .val {
   display: block;
   font-family: "Consolas", "SFMono-Regular", monospace;
-  font-size: 19px;
+  font-size: 18.5px;
   font-weight: 800;
-  color: #ffffff;
+  color: #eafff2;
 }
 
 .stat.highlight .val {
-  color: #ffbe42;
+  color: #ffb000;
 }
 
 .actions {
@@ -239,10 +278,10 @@ body {
 
 .actions button {
   appearance: none;
-  border-radius: 8px;
-  padding: 10px 22px;
+  border-radius: 7px;
+  padding: 10px 20px;
   font-family: "Consolas", "SFMono-Regular", monospace;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 800;
   letter-spacing: 0.08em;
   cursor: pointer;
@@ -251,17 +290,17 @@ body {
 
 .actions button:hover {
   transform: translateY(-1px);
-  filter: brightness(1.1);
+  filter: brightness(1.12);
 }
 
 .actions button.primary {
-  border: 1.5px solid #54f0d2;
-  background: linear-gradient(180deg, #1aa396, #106c6a);
+  border: 1.5px solid #34ff78;
+  background: linear-gradient(180deg, #169447, #0d5c2c);
   color: #ffffff;
 }
 
 .actions button.secondary {
-  border: 1.5px solid rgba(255, 190, 66, 0.58);
-  background: rgba(24, 34, 48, 0.85);
-  color: #ffe3a8;
+  border: 1.5px solid rgba(255, 176, 0, 0.65);
+  background: rgba(24, 30, 22, 0.88);
+  color: #ffe29a;
 }

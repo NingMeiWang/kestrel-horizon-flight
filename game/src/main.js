@@ -1,7 +1,16 @@
-// Kestrel Horizon — main game orchestration, simulation loop, and UI wiring.
+// Kestrel Horizon V2 — silky interpolated simulation loop (60Hz physics + 144Hz/240Hz render interpolation),
+// War Thunder-style Mouse-Aim director, 3 selectable combat jets, and combat HUD wiring.
 
-import { CAMERA_MODES, SIM_STEP } from './config.js';
-import { createAircraftState, resetAircraftState, stepAircraftPhysics } from './aerodynamics.js';
+import { AIRCRAFT_CATALOG, CAMERA_MODES, SIM_STEP } from './config.js';
+import { clamp, quatSlerp, v3Lerp } from './math3d.js';
+import {
+  computeMouseAimControls,
+  createAircraftState,
+  cycleAircraftType,
+  resetAircraftState,
+  setAircraftType,
+  stepAircraftPhysics,
+} from './aerodynamics.js';
 import { createMissionState, MISSION_DEFS, stepMission } from './missions.js';
 import { createCameraState, snapCameraToAircraft, updateCamera } from './camera.js';
 import { FlightRenderer } from './renderer.js';
@@ -30,7 +39,7 @@ const statScore = document.getElementById('stat-score');
 const renderer = new FlightRenderer(glCanvas);
 const hud = new AvionicsHUD(hudCanvas);
 const audio = new FlightAudio();
-const aircraft = createAircraftState();
+const aircraft = createAircraftState('kf21');
 const camera = createCameraState();
 
 let mission = createMissionState('alpine-rings');
@@ -39,28 +48,32 @@ let accumulator = 0;
 let lastFrameMs = 0;
 let awaitingLaunch = true;
 let shotMode = null;
+let cachedAspect = 16 / 9;
+
+// Reusable interpolated pose buffers (zero GC churn per frame!)
+const renderPos = [0, 0, 0];
+const renderQuat = [0, 0, 0, 1];
 
 function announce(text) {
   if (statusEl) statusEl.textContent = text;
 }
 
-function getViewportSize() {
+function syncCanvasSizes() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const w = Math.max(320, Math.round(window.innerWidth * dpr));
   const h = Math.max(240, Math.round(window.innerHeight * dpr));
-  return { w, h, aspect: w / h };
-}
-
-function syncCanvasSizes() {
-  const { w, h, aspect } = getViewportSize();
   renderer.resize(w, h);
   hud.resize(w, h);
-  return aspect;
+  cachedAspect = w / h;
+  return cachedAspect;
 }
 
 function syncQuickButtons() {
   for (const btn of quickControls.querySelectorAll('[data-mission]')) {
     btn.classList.toggle('active', btn.dataset.mission === mission.def.id);
+  }
+  for (const btn of document.querySelectorAll('[data-aircraft]')) {
+    btn.classList.toggle('active', btn.dataset.aircraft === aircraft.aircraftId);
   }
   const camBtn = document.getElementById('btn-cam');
   if (camBtn) camBtn.textContent = camera.mode === CAMERA_MODES.COCKPIT ? 'C · Chase' : 'C · Cockpit';
@@ -72,7 +85,10 @@ function syncQuickButtons() {
     flapBtn.textContent = `F · Flaps ${aircraft.flaps}`;
   }
   const yokeBtn = document.getElementById('btn-yoke');
-  if (yokeBtn) yokeBtn.classList.toggle('active', input.mouseYoke);
+  if (yokeBtn) {
+    yokeBtn.classList.toggle('active', input.mouseYoke);
+    yokeBtn.textContent = input.mouseYoke ? 'M · M-Aim ON' : 'M · M-Aim OFF';
+  }
   const muteBtn = document.getElementById('btn-mute');
   if (muteBtn) muteBtn.textContent = audio.muted ? 'U · Muted' : 'U · Audio';
 }
@@ -144,6 +160,18 @@ const input = new FlightInput(glCanvas, {
     aircraft.airbrake = !aircraft.airbrake;
     audio.playSwitchClick();
   },
+  onCycleAircraft() {
+    const spec = cycleAircraftType(aircraft);
+    mission.bannerText = `AIRFRAME ACTIVE: ${spec.name} · ${spec.role}`;
+    mission.bannerTimer = 2.4;
+    audio.playSwitchClick();
+    syncQuickButtons();
+    announce(`Switched aircraft to ${spec.name}`);
+  },
+  onToggleMouseAim() {
+    audio.playSwitchClick();
+    syncQuickButtons();
+  },
   onToggleMute() {
     audio.setMuted(!audio.muted);
     syncQuickButtons();
@@ -156,12 +184,22 @@ const input = new FlightInput(glCanvas, {
   },
 });
 
-// Wire toolbar and overlay buttons
+// Wire toolbar, aircraft selector, and overlay buttons
 for (const btn of quickControls.querySelectorAll('[data-mission]')) {
   btn.addEventListener('click', () => {
     audio.unlock();
     const id = btn.dataset.mission;
     loadMission(id, id === 'island-approach', true);
+  });
+}
+for (const btn of document.querySelectorAll('[data-aircraft]')) {
+  btn.addEventListener('click', () => {
+    audio.unlock();
+    const spec = setAircraftType(aircraft, btn.dataset.aircraft);
+    mission.bannerText = `AIRFRAME ACTIVE: ${spec.name} · ${spec.role}`;
+    mission.bannerTimer = 2.4;
+    audio.playSwitchClick();
+    syncQuickButtons();
   });
 }
 document.getElementById('btn-cam').addEventListener('click', () => input.callbacks.onToggleCamera());
@@ -195,13 +233,13 @@ document.getElementById('btn-next').addEventListener('click', () => {
 window.addEventListener('resize', () => {
   const aspect = syncCanvasSizes();
   if (shotMode) {
-    updateCamera(camera, aircraft, SIM_STEP, aspect, simTime);
-    renderer.render(camera, aircraft, mission, simTime);
-    hud.render(camera, aircraft, mission, input, simTime);
+    updateCamera(camera, aircraft, SIM_STEP, aspect, simTime, aircraft.pos, aircraft.quat);
+    renderer.render(camera, aircraft, mission, simTime, aircraft.pos, aircraft.quat);
+    hud.render(camera, aircraft, mission, input, simTime, false);
   }
 });
 
-// Check for deterministic screenshot mode (?shot=chase|cockpit|canyon|debrief)
+// Deterministic screenshot mode (?shot=chase|cockpit|canyon|debrief)
 const params = new URLSearchParams(window.location.search);
 shotMode = params.get('shot');
 
@@ -214,19 +252,19 @@ if (shotMode) {
   mission = staged.mission;
   simTime = staged.timeSec;
   renderDebriefCard();
-  renderer.render(camera, aircraft, mission, simTime);
-  hud.render(camera, aircraft, mission, input, simTime);
+  renderer.render(camera, aircraft, mission, simTime, aircraft.pos, aircraft.quat);
+  hud.render(camera, aircraft, mission, input, simTime, false);
   window.__KESTREL_READY__ = true;
 } else {
-  // Interactive live mode: launch immediately over the golden-hour fjord with gentle autopilot flyby
-  // until the pilot touches any control or clicks FLY MISSION!
+  // Interactive live flight mode with silky 144Hz/240Hz pose interpolation!
+  syncCanvasSizes();
   loadMission('alpine-rings', false, false);
   launchBanner.classList.remove('hidden');
-  syncCanvasSizes();
 
   function frame(nowMs) {
     const dtRaw = lastFrameMs ? Math.min(0.05, (nowMs - lastFrameMs) / 1000) : SIM_STEP;
     lastFrameMs = nowMs;
+    input.updateSmoothing(dtRaw);
     accumulator += dtRaw;
 
     while (accumulator >= SIM_STEP) {
@@ -234,17 +272,21 @@ if (shotMode) {
       simTime += SIM_STEP;
 
       if (awaitingLaunch) {
-        // Gentle scenic cruise autopilot while briefing card is open
         const autoCtrl = {
           pitch: -aircraft.pitchDeg * 0.04,
           roll: -aircraft.rollDeg * 0.04,
           yaw: 0,
           throttleDelta: 0,
+          throttleStep: 0,
           wheelBrakes: false,
         };
         stepAircraftPhysics(aircraft, autoCtrl, SIM_STEP, [0, 0, 0], 0);
       } else {
-        const controls = input.sampleControls();
+        const mouseAimCmd =
+          input.mouseYoke && input.mouseActive
+            ? computeMouseAimControls(aircraft, camera, input.smoothMouseX, input.smoothMouseY)
+            : null;
+        const controls = input.sampleControls(mouseAimCmd);
         const prevLanded = aircraft.landed;
         const prevCrashed = aircraft.crashed;
         stepAircraftPhysics(aircraft, controls, SIM_STEP, mission.def.wind, mission.def.turbulence);
@@ -256,20 +298,24 @@ if (shotMode) {
           renderDebriefCard();
           if (aircraft.stoppedOnRunway) {
             camera.mode = CAMERA_MODES.ORBIT;
-            camera.orbitYaw = 0.72;
-            camera.orbitPitch = 0.20;
+            camera.orbitYaw = 2.42;
+            camera.orbitPitch = 0.16;
           }
         }
       }
       if (camera.mode === CAMERA_MODES.ORBIT) {
-        camera.orbitYaw += SIM_STEP * 0.25;
+        camera.orbitYaw += SIM_STEP * 0.22;
       }
     }
 
-    const aspect = syncCanvasSizes();
-    updateCamera(camera, aircraft, dtRaw, aspect, simTime);
-    renderer.render(camera, aircraft, mission, simTime);
-    hud.render(camera, aircraft, mission, input, simTime);
+    // Sub-frame interpolation between prevPos/prevQuat and pos/quat -> buttery smooth on 144Hz/240Hz monitors!
+    const alpha = clamp(accumulator / SIM_STEP, 0, 1);
+    v3Lerp(aircraft.prevPos, aircraft.pos, alpha, renderPos);
+    quatSlerp(aircraft.prevQuat, aircraft.quat, alpha, renderQuat);
+
+    updateCamera(camera, aircraft, dtRaw, cachedAspect, simTime, renderPos, renderQuat);
+    renderer.render(camera, aircraft, mission, simTime, renderPos, renderQuat);
+    hud.render(camera, aircraft, mission, input, simTime, !awaitingLaunch && !mission.debrief);
     audio.update(aircraft);
     requestAnimationFrame(frame);
   }

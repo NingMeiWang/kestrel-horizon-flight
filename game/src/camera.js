@@ -1,10 +1,13 @@
-// Smooth spring-damped Chase Camera, 3D Cockpit Camera, and Orbit Inspect Camera.
+// Framerate-independent exponential Chase Camera, 3D Fighter Cockpit Camera, and Orbit Camera.
+// Accepts interpolated (renderPos, renderQuat) for zero-stutter 144Hz/240Hz motion and
+// exposes invViewProj for War Thunder-style Mouse-Aim cursor unprojection.
 
-import { CAMERA_MODES } from './config.js';
+import { CAMERA_MODES, WORLD } from './config.js';
 import {
   clamp,
   degToRad,
   lerp,
+  mat4Identity,
   mat4LookAt,
   mat4Mul,
   mat4Perspective,
@@ -14,6 +17,49 @@ import {
   v3Norm,
   v3Scale,
 } from './math3d.js';
+import { sampleTerrainHeight } from './terrain.js';
+
+function invertMat4(m, out = new Float32Array(16)) {
+  const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3];
+  const a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7];
+  const a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11];
+  const a30 = m[12], a31 = m[13], a32 = m[14], a33 = m[15];
+
+  const b00 = a00 * a11 - a01 * a10;
+  const b01 = a00 * a12 - a02 * a10;
+  const b02 = a00 * a13 - a03 * a10;
+  const b03 = a01 * a12 - a02 * a11;
+  const b04 = a01 * a13 - a03 * a11;
+  const b05 = a02 * a13 - a03 * a12;
+  const b06 = a20 * a31 - a21 * a30;
+  const b07 = a20 * a32 - a22 * a30;
+  const b08 = a20 * a33 - a23 * a30;
+  const b09 = a21 * a32 - a22 * a31;
+  const b10 = a21 * a33 - a23 * a31;
+  const b11 = a22 * a33 - a23 * a32;
+
+  let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+  if (Math.abs(det) < 1e-8) return mat4Identity(out);
+  det = 1 / det;
+
+  out[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
+  out[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
+  out[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
+  out[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
+  out[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
+  out[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
+  out[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
+  out[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
+  out[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
+  out[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
+  out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
+  out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
+  out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
+  out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
+  out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
+  out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
+  return out;
+}
 
 export function createCameraState() {
   return {
@@ -21,25 +67,27 @@ export function createCameraState() {
     pos: [0, 200, 30],
     target: [0, 200, 0],
     up: [0, 1, 0],
-    fovDeg: 60,
-    orbitYaw: 0.62,
-    orbitPitch: 0.22,
+    fovDeg: 58,
+    orbitYaw: 2.42,
+    orbitPitch: 0.16,
     view: new Float32Array(16),
     proj: new Float32Array(16),
     viewProj: new Float32Array(16),
+    invViewProj: new Float32Array(16),
     initialized: false,
   };
 }
 
 export function snapCameraToAircraft(cam, ac) {
   cam.initialized = false;
-  updateCamera(cam, ac, 1, 16 / 9, 0);
+  updateCamera(cam, ac, 1 / 60, 16 / 9, 0, ac.pos, ac.quat);
 }
 
-export function updateCamera(cam, ac, dt, aspect, timeSec = 0) {
-  const fwd = quatRotateVec(ac.quat, [0, 0, -1]);
-  const up = quatRotateVec(ac.quat, [0, 1, 0]);
-  const right = quatRotateVec(ac.quat, [1, 0, 0]);
+export function updateCamera(cam, ac, dt, aspect, timeSec = 0, renderPos = ac.pos, renderQuat = ac.quat) {
+  const safeDt = clamp(dt, 0.0001, 0.08);
+  const fwd = quatRotateVec(renderQuat, [0, 0, -1]);
+  const up = quatRotateVec(renderQuat, [0, 1, 0]);
+  const right = quatRotateVec(renderQuat, [1, 0, 0]);
 
   let desiredPos;
   let desiredTarget;
@@ -47,56 +95,55 @@ export function updateCamera(cam, ac, dt, aspect, timeSec = 0) {
   let desiredFov = 58;
 
   if (cam.mode === CAMERA_MODES.COCKPIT) {
-    // Seated inside the 3D fighter cockpit with panoramic view over the sloped nose cowling
-    const eyeOffset = quatRotateVec(ac.quat, [0, 1.08, -2.30]);
-    desiredPos = v3Add(ac.pos, eyeOffset);
+    const eyeOffset = quatRotateVec(renderQuat, [0, 1.07, -2.30]);
+    desiredPos = v3Add(renderPos, eyeOffset);
     desiredTarget = v3Add(desiredPos, v3Scale(fwd, 120));
     desiredUp = up;
     desiredFov = 62;
   } else if (cam.mode === CAMERA_MODES.ORBIT) {
-    const dist = 21.0;
+    const dist = 21.5;
     const ox = Math.sin(cam.orbitYaw) * Math.cos(cam.orbitPitch) * dist;
     const oy = Math.sin(cam.orbitPitch) * dist + 2.0;
     const oz = Math.cos(cam.orbitYaw) * Math.cos(cam.orbitPitch) * dist;
-    desiredPos = v3Add(ac.pos, [ox, oy, oz]);
-    // Right-handed camRight = normalize(cross(toAc, [0,1,0])) = [-toAc.z, 0, toAc.x]
-    // Aiming right of the aircraft places the entire Kestrel-7X cleanly on the left half beside the debrief card!
+    desiredPos = v3Add(renderPos, [ox, oy, oz]);
     const toAc = v3Norm([-ox, -oy + 0.6, -oz]);
     const camRight = v3Norm([-toAc[2], 0, toAc[0]]);
-    desiredTarget = v3Add(ac.pos, [camRight[0] * 5.8, 0.9, camRight[2] * 5.8]);
+    desiredTarget = v3Add(renderPos, [camRight[0] * 5.8, 0.9, camRight[2] * 5.8]);
     desiredUp = [0, 1, 0];
     desiredFov = 50;
   } else {
-    // Heroic Golden-Hour Chase Camera: keeps Kestrel-7X framed cleanly above bottom MFD
-    // while giving an expansive unobstructed view of rings, runway, and fjord mountains ahead!
+    // Silky framerate-independent Chase Camera with smooth quaternion-safe horizon blending
     const speedFactor = clamp((ac.iasKt - 120) / 220, 0, 1);
-    const backDist = 17.6 + speedFactor * 3.4 + (ac.afterburnerActive ? 1.0 : 0);
+    const backDist = 17.8 + speedFactor * 3.4 + (ac.afterburnerActive ? 1.1 : 0);
     const heightOff = 3.85 + speedFactor * 0.35;
-    const lateralLag = clamp(ac.aileron * 1.2, -1.4, 1.4);
+    const lateralLag = clamp(ac.aileron * 1.15, -1.35, 1.35);
 
+    // Smooth non-snapping horizon blend: gracefully follows aircraft up when inverted/looping!
+    const uprightWeight = clamp(up[1] * 0.5 + 0.5, 0, 1);
+    const worldBlend = 0.56 * uprightWeight;
     const blendedUp = v3Norm([
-      lerp(0, up[0], 0.44),
-      lerp(1, Math.max(0.25, up[1]), 0.44),
-      lerp(0, up[2], 0.44),
+      lerp(up[0], 0, worldBlend),
+      lerp(up[1], 1, worldBlend),
+      lerp(up[2], 0, worldBlend),
     ]);
 
     desiredPos = v3Add(
-      ac.pos,
+      renderPos,
       v3Add(
         v3Scale(fwd, -backDist),
         v3Add(v3Scale(blendedUp, heightOff), v3Scale(right, lateralLag)),
       ),
     );
-    desiredTarget = v3Add(ac.pos, v3Add(v3Scale(fwd, 38), v3Scale(blendedUp, 0.55)));
+    desiredTarget = v3Add(renderPos, v3Add(v3Scale(fwd, 38), v3Scale(blendedUp, 0.55)));
     desiredUp = blendedUp;
     desiredFov = 56 + speedFactor * 7 + (ac.afterburnerActive ? 2.5 : 0);
   }
 
   // Subtle stall buffet / high-G airframe vibration
   const shakeMag =
-    (ac.stallWarning ? 0.14 : 0) +
-    (ac.afterburnerActive && cam.mode === CAMERA_MODES.CHASE ? 0.045 : 0) +
-    (ac.overGWarning ? 0.12 : 0);
+    (ac.stallWarning ? 0.13 : 0) +
+    (ac.afterburnerActive && cam.mode === CAMERA_MODES.CHASE ? 0.035 : 0) +
+    (ac.overGWarning ? 0.11 : 0);
   if (shakeMag > 0 && cam.mode !== CAMERA_MODES.ORBIT) {
     desiredPos[0] += Math.sin(timeSec * 51) * shakeMag;
     desiredPos[1] += Math.cos(timeSec * 63) * shakeMag;
@@ -109,17 +156,27 @@ export function updateCamera(cam, ac, dt, aspect, timeSec = 0) {
     cam.fovDeg = desiredFov;
     cam.initialized = true;
   } else {
-    const posT = clamp(dt * 9.5, 0, 1);
-    const tgtT = clamp(dt * 14.0, 0, 1);
-    cam.pos = v3Lerp(cam.pos, desiredPos, posT);
-    cam.target = v3Lerp(cam.target, desiredTarget, tgtT);
-    cam.up = v3Norm(v3Lerp(cam.up, desiredUp, clamp(dt * 7.5, 0, 1)));
-    cam.fovDeg = lerp(cam.fovDeg, desiredFov, clamp(dt * 5.0, 0, 1));
+    // True framerate-independent exponential smoothing (silky at 60Hz, 144Hz, and 240Hz!)
+    const posAlpha = 1 - Math.exp(-12.5 * safeDt);
+    const tgtAlpha = 1 - Math.exp(-18.0 * safeDt);
+    const upAlpha = 1 - Math.exp(-9.5 * safeDt);
+    const fovAlpha = 1 - Math.exp(-6.5 * safeDt);
+
+    cam.pos = v3Lerp(cam.pos, desiredPos, posAlpha);
+    cam.target = v3Lerp(cam.target, desiredTarget, tgtAlpha);
+    cam.up = v3Norm(v3Lerp(cam.up, desiredUp, upAlpha));
+    cam.fovDeg = lerp(cam.fovDeg, desiredFov, fovAlpha);
   }
 
-  // Prevent chase camera from clipping below terrain or ocean
+  // Guard camera cleanly above ocean and terrain surface
+  if (cam.mode !== CAMERA_MODES.COCKPIT) {
+    const floorH = Math.max(WORLD.seaLevel, sampleTerrainHeight(cam.pos[0], cam.pos[2])) + 2.4;
+    if (cam.pos[1] < floorH) cam.pos[1] = floorH;
+  }
+
   const nearPlane = cam.mode === CAMERA_MODES.COCKPIT ? 0.25 : 0.6;
   mat4LookAt(cam.pos, cam.target, cam.up, cam.view);
   mat4Perspective(degToRad(cam.fovDeg), aspect, nearPlane, 19000, cam.proj);
   mat4Mul(cam.proj, cam.view, cam.viewProj);
+  invertMat4(cam.viewProj, cam.invViewProj);
 }

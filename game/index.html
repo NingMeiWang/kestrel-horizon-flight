@@ -3,51 +3,62 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Kestrel Horizon — Alpine Fjord Flight Simulator</title>
+  <title>Kestrel Horizon — Alpine Fjord Combat Flight Simulator</title>
   <link rel="stylesheet" href="./styles/hud.css">
 </head>
 <body>
   <div id="viewport">
-    <canvas id="gl-canvas" aria-label="Kestrel Horizon 3D flight simulation view"></canvas>
+    <canvas id="gl-canvas" aria-label="Kestrel Horizon 3D combat flight simulation view"></canvas>
     <canvas id="hud-canvas" aria-hidden="true"></canvas>
 
-    <!-- Subtle interactive flight bar along bottom-left/right when playing -->
+    <!-- Tactical top-left quick selector for missions, 3 combat jets, and avionics toggles -->
     <div id="quick-controls" class="hud-bar" role="toolbar" aria-label="Flight Controls">
       <button id="btn-m1" class="chip active" data-mission="alpine-rings">1 · Alpine Rings</button>
       <button id="btn-m2" class="chip" data-mission="island-approach">2 · Runway Final</button>
       <button id="btn-m3" class="chip" data-mission="storm-recon">3 · Storm Recon</button>
       <span class="sep"></span>
+      <button id="btn-ac-kf21" class="chip active" data-aircraft="kf21">KF-21 Stealth</button>
+      <button id="btn-ac-vx14" class="chip" data-aircraft="vx14">VX-14 Canard</button>
+      <button id="btn-ac-a12" class="chip" data-aircraft="a12">A-12 Striker</button>
+      <span class="sep"></span>
       <button id="btn-cam" class="chip">C · Cockpit</button>
       <button id="btn-gear" class="chip">G · Gear</button>
-      <button id="btn-flaps" class="chip">F · Flaps</button>
-      <button id="btn-yoke" class="chip">M · Mouse</button>
+      <button id="btn-flaps" class="chip">F · Flaps 0</button>
+      <button id="btn-yoke" class="chip active">M · M-Aim ON</button>
       <button id="btn-mute" class="chip">U · Audio</button>
     </div>
 
-    <!-- Sleek launch banner (shown only on initial load without ?shot=, vanishes on first input) -->
+    <!-- Military Tactical Briefing Card (dismisses immediately on any input or launch click) -->
     <div id="launch-banner" class="overlay-card hidden" role="dialog" aria-label="Mission Briefing">
-      <div class="kicker">KESTREL-7X · NORDIC FJORD FLIGHT SIMULATOR</div>
+      <div class="kicker">TACTICAL FLIGHT SIMULATOR · ALPINE FJORD AIRSPACE</div>
       <h1>KESTREL HORIZON</h1>
-      <p id="launch-desc">Thread 10 aerial gates across the sunlit fjord peaks, manage thrust &amp; fuel, or switch to Island Runway Final for a PAPI glideslope landing.</p>
+      <p id="launch-desc">Thread 10 aerial gates across the sunlit fjord peaks, trap on carrier CVN-09 Solstice, or fly a PAPI glideslope landing.</p>
+      <div class="jet-picker" role="group" aria-label="Select Fighter Aircraft">
+        <button class="jet-btn active" data-aircraft="kf21"><b>KF-21 VANGUARD</b><span>Stealth Air-Superiority</span></button>
+        <button class="jet-btn" data-aircraft="vx14"><b>VX-14 KESTREL</b><span>Canard Delta Interceptor</span></button>
+        <button class="jet-btn" data-aircraft="a12"><b>A-12 IRONHAWK</b><span>Twin-Turbine Striker</span></button>
+      </div>
       <div class="key-grid">
-        <span><b>W/S · A/D</b> Pitch &amp; Roll</span>
-        <span><b>SHIFT / CTRL</b> Throttle &amp; A/B</span>
-        <span><b>Q / E</b> Rudder</span>
+        <span><b>MOUSE / WASD</b> Aim &amp; Manual Override</span>
+        <span><b>SHIFT / X · WHEEL</b> Throttle &amp; A/B</span>
+        <span><b>Q / E</b> Rudder (Yaw)</span>
+        <span><b>V</b> Switch Fighter Jet</span>
         <span><b>C</b> Chase / 3D Cockpit</span>
         <span><b>G / F / B</b> Gear · Flaps · Brake</span>
         <span><b>1 · 2 · 3</b> Switch Mission</span>
+        <span><b>M / R / U</b> Mouse-Aim · Reset · Audio</span>
       </div>
       <div class="actions">
-        <button id="btn-launch" class="primary">FLY MISSION</button>
+        <button id="btn-launch" class="primary">LAUNCH SORTIE</button>
         <button id="btn-launch-cockpit" class="secondary">START IN COCKPIT</button>
       </div>
     </div>
 
-    <!-- Mission Complete / Landing / Crash Debrief Overlay -->
+    <!-- Military Mission Complete / Landing / Crash Debrief Overlay -->
     <div id="debrief-card" class="overlay-card debrief hidden" role="dialog" aria-label="Flight Debrief">
       <div id="debrief-kicker" class="kicker">FLIGHT TELEMETRY DEBRIEF</div>
       <h2 id="debrief-grade">GREASER LANDING</h2>
-      <p id="debrief-cause" class="cause">TOUCHDOWN ON KESTREL AIRFIELD · CENTERLINE ±1.4m</p>
+      <p id="debrief-cause" class="cause">TOUCHDOWN ON KESTREL AIRBASE · CENTERLINE ±1.4m</p>
       <div class="stats-grid">
         <div class="stat">
           <span class="label">TOUCHDOWN RATE</span>
