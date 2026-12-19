@@ -4,33 +4,41 @@
 [![Rank](https://make.fun/badge/best-flight-game-20261219-1200/NingMeiWang/kestrel-horizon-flight/rank.svg)](https://make.fun/competitions/best-flight-game-20261219-1200)
 [![Reward](https://make.fun/badge/best-flight-game-20261219-1200/NingMeiWang/kestrel-horizon-flight/reward.svg)](https://make.fun/competitions/best-flight-game-20261219-1200)
 
-An original offline WebGL2 combat flight simulation game set across a textured alpine fjord archipelago with three selectable fighter jets, an offshore landable aircraft carrier, a fjord canyon suspension bridge, War Thunder–style Mouse-Aim, and a phosphor-green military combat HUD. Built for the [Make the best flight game](https://make.fun/competitions/best-flight-game-20261219-1200) competition on make.fun.
+An original offline **Three.js** PBR **Naval Air Combat** flight simulator set over a golden-sunset Pacific theater with carrier operations, live 20mm rotary cannon & homing missiles, anti-aircraft flak battles, Mach vapor cones, hinged dorsal speedbrakes, three selectable fighter jets, War Thunder–style Mouse-Aim, and a frameless phosphor-green DCS-style combat HUD. Built for the [Make the best flight game](https://make.fun/competitions/best-flight-game-20261219-1200) competition on make.fun.
 
 ## Features
 
-- **Zero external dependencies or network requests**: pure WebGL2 with procedural PBR detail textures (terrain strata, riveted fighter skins, weathered runway & carrier decks), Canvas 2D military avionics, and procedural Web Audio synthesizer in modular ES files.
-- **Three Selectable Combat Jets (`V` key or HUD selector)**:
-  - **KF-21 Vanguard** — stealth air-superiority twin-tail fighter with Mach-diamond afterburners.
-  - **VX-14 Kestrel** — ultra-agile forward-canard delta interceptor built for canyon runs.
-  - **A-12 Ironhawk** — twin-turbine tactical striker with heavy armor, large fuel capacity, and ultra-stable carrier/runway handling.
-- **Rich Alpine Fjord World & Landmarks**: coastal fighter airbases with lit PAPI glideslope lamps, hardened shelters, radar domes & lighthouse, landable offshore **Aircraft Carrier CVN-09 Solstice** with arresting wires, and a towering **Storm Fjord Suspension Bridge**.
-- **Silky 6-DOF Flight Dynamics & War Thunder–Style Mouse-Aim**: 60Hz fixed aerodynamics with smooth sub-frame render interpolation for 144Hz/240Hz monitors, framerate-independent exponential chase camera, PD flight-instructor mouse aim with instant keyboard override, and 3D fighter cockpit view with holographic HUD combiner glass.
-- **Phosphor-Green Combat HUD & Dual MFDs**: collimated pitch ladder, Flight Path Vector, rotating target lock-on brackets, AWACS radio comms ticker, rotating-sweep Tactical Radar MFD, and live top-down Aircraft Systems Schematic MFD.
+- **Three.js PBR Naval Theater (100% Offline)**: vendored `three.module.min.js` with `ACESFilmicToneMapping`, `PMREMGenerator` sky reflections, custom GLSL sunset sky dome & animated wave ocean, and procedural offline canvas PBR textures (`aircraftSkin`, `friendlyDeck`, `enemyDeck`, smoke & optical flares).
+- **Carrier Strike Group vs. Hostile Armada**:
+  - Friendly **`CVN-09 VANGUARD`** (angled flight deck, catapult tracks, 4 arresting wires, live optical landing lights, rotating radar, escort destroyers) — fly off the deck and land back for a **`CARRIER WIRE 3 TRAP`**.
+  - Hostile **`CV-77 IRONCLAD`** + AA escort cruisers + patrolling hostile delta interceptors firing glowing AA tracer streams & dark orange-core flak clouds into the dusk sky.
+- **Live Naval Combat Weapons**:
+  - **20mm Rotary Autocannon (`LMB` / `Space`)** with rapid glowing tracer bolts, nose muzzle flash, and cannon lead pipper.
+  - **Lock-On Homing Missiles (`RMB`)** with nose-cone seeker acquisition (`SCAN` -> crimson `LOCK`), underwing launch, thick twisting white smoke ribbons, and multi-ring fiery explosions.
+- **Three Selectable PBR Combat Jets (`V` key)**:
+  - **KF-21 Vanguard** — stealth air-superiority twin-tail fighter with gold canopy & Mach-diamond twin afterburners.
+  - **VX-14 Kestrel** — ultra-agile forward-canard delta interceptor.
+  - **A-12 Ironhawk** — twin-turbine tactical striker with high-mounted nacelles, extra armor, and steady carrier handling.
+- **Visceral Acceleration & Deceleration Effects**: dynamic Mach FOV expansion, translucent **Prandtl-Glauert vapor cone**, screen-edge speed streaks, dynamic tail afterburner lighting, **visibly hinged dorsal speedbrake**, and forward braking inertia camera shift.
+- **Silky 144Hz/240Hz Frame Interpolation & Frameless Combat HUD**: 60Hz fixed 6-DOF aerodynamics with sub-frame SLERP interpolation, exponential camera smoothing, War Thunder–style Mouse-Aim (`M`), and frameless phosphor-green `HDG`/`IAS`/`ALT` tapes with rotating Naval Radar and live Aircraft Schematic MFDs.
 
-## Controls (Zero Browser-Shortcut Conflicts)
+## Controls (Zero Chrome Shortcut Conflicts)
 
 | Action | Keys / Mouse |
 | --- | --- |
-| Mouse-Aim Flight Director | Move Mouse (ON by default, toggle with `M`) |
+| 20mm Rotary Autocannon | `Left Mouse Button` or `Space` |
+| Lock-On Homing Missile | `Right Mouse Button` |
+| Mouse-Aim Flight Director | Move Mouse (ON by default, toggle `M`) |
 | Manual Pitch / Roll Override | `W`/`S` & `A`/`D`, or Arrow keys |
 | Rudder (Yaw) | `Q` / `E` |
-| Throttle Up / Afterburner | `Shift`, `=`, or Mouse Wheel Up |
-| Throttle Down | `X`, `Z`, `-`, or Mouse Wheel Down |
-| Switch Fighter Aircraft | `V` (`KF-21`, `VX-14`, `A-12`) |
-| Switch Camera (Chase / 3D Cockpit) | `C` |
-| Landing Gear / Flaps / Airbrake / Wheel Brake | `G` / `F` / `B` / `Space` |
-| Switch Mission | `1`, `2`, `3` |
-| Restart Mission / Mute Audio | `R` / `U` |
+| Throttle / Mach Afterburner | `Shift`, `=`, or Mouse Wheel Up |
+| Throttle Down / Decelerate | `X`, `Z`, `-`, or Mouse Wheel Down |
+| Dorsal Airbrake | `B` |
+| Switch Fighter Jet (`KF-21` / `VX-14` / `A-12`) | `V` |
+| Chase / 3D Fighter Cockpit | `C` |
+| Landing Gear / Flaps | `G` / `F` |
+| Missions (`Scramble` / `Strike CV-77` / `Carrier Trap`) | `1` / `2` / `3` |
+| Restart Sortie / Mute Audio | `R` / `U` |
 
 ## Run Locally
 

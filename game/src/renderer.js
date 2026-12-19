@@ -1,794 +1,562 @@
-// Pure WebGL2 V2 3D Renderer:
-// - Rayleigh/Mie atmospheric sky dome with backlit procedural cumulus clouds
-// - Noise-warped sunlit ocean with Fresnel reflection & golden specular glint
-// - Procedural PBR-textured terrain, riveted fighter jets (KF-21 / VX-14 / A-12), weathered airbases,
-//   landable CVN-09 Solstice aircraft carrier, and Storm Fjord Suspension Bridge
-// - Translucent phosphor-green 3D HUD combiner glass in Cockpit View
-// - Volumetric Mach-diamond afterburner plumes, target gate halos, and wispy contrails.
+// Pure Three.js PBR Naval Air Combat Renderer:
+// ACESFilmicToneMapping + PMREMGenerator sky reflections + animated ocean + dynamic afterburner lighting +
+// Prandtl-Glauert vapor cone + hinged speedbrake + AA flak/tracers + homing missile smoke ribbons + explosions!
 
-import { AIRFIELDS, ATMOSPHERE_PRESETS, CAMERA_MODES, WORLD } from './config.js';
-import {
-  degToRad,
-  mat4FromRTS,
-  mat4Identity,
-  mat4Mul,
-  quatFromAxisAngle,
-  quatFromHeadingPitchRoll,
-  quatMul,
-  v3Norm,
-} from './math3d.js';
-import { buildAllAircraftMeshes, VERTEX_STRIDE } from './aircraftMesh.js';
-import {
-  buildAirfieldsMesh,
-  buildBridgeMesh,
-  buildCarrierMesh,
-  buildRingGateMesh,
-  buildTerrainMesh,
-  buildTrailVertices,
-  buildUnitLampMesh,
-  computePapiLamps,
-} from './worldMesh.js';
-import { createProceduralTextures } from './textures.js';
-
-const SKY_VS = `#version 300 es
-precision highp float;
-layout(location = 0) in vec2 aPos;
-out vec2 vNdc;
-void main() {
-  vNdc = aPos;
-  gl_Position = vec4(aPos, 0.9999, 1.0);
-}`;
-
-const SKY_FS = `#version 300 es
-precision highp float;
-in vec2 vNdc;
-out vec4 fragColor;
-
-uniform mat4 uInvViewProj;
-uniform vec3 uCamPos;
-uniform vec3 uSunDir;
-uniform vec3 uSunColor;
-uniform vec3 uSkyZenith;
-uniform vec3 uSkyMid;
-uniform vec3 uSkyHorizon;
-uniform vec3 uCloudTop;
-uniform vec3 uCloudBottom;
-uniform float uSunGlow;
-uniform float uTime;
-
-float hash21(vec2 p) {
-  p = fract(p * vec2(127.1, 311.7));
-  p += dot(p, p + 34.53);
-  return fract(p.x * p.y);
-}
-
-float noise2(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
-    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
-    f.y
-  );
-}
-
-float fbm(vec2 p) {
-  float s = 0.0;
-  float a = 0.5;
-  mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-  for (int i = 0; i < 5; i++) {
-    s += a * noise2(p);
-    p = rot * p * 2.04 + vec2(1.7, 9.2);
-    a *= 0.5;
-  }
-  return s;
-}
-
-void main() {
-  vec4 nearP = uInvViewProj * vec4(vNdc, -1.0, 1.0);
-  vec4 farP = uInvViewProj * vec4(vNdc, 1.0, 1.0);
-  vec3 dir = normalize(farP.xyz / farP.w - nearP.xyz / nearP.w);
-
-  float elev = clamp(dir.y, 0.0, 1.0);
-  vec3 sky = mix(uSkyHorizon, uSkyMid, smoothstep(0.0, 0.25, elev));
-  sky = mix(sky, uSkyZenith, smoothstep(0.18, 0.78, elev));
-
-  vec3 sunD = normalize(uSunDir);
-  float sunDot = max(dot(dir, sunD), 0.0);
-  float halo = pow(sunDot, 9.0) * 0.44 * uSunGlow;
-  float tightHalo = pow(sunDot, 96.0) * 0.78 * uSunGlow;
-  float sunDisk = smoothstep(0.9985, 0.9993, sunDot) * 2.5 * uSunGlow;
-  sky += uSunColor * (halo + tightHalo + sunDisk);
-
-  float horizonBand = exp(-abs(dir.y) * 9.0);
-  sky += uSkyHorizon * horizonBand * 0.22;
-
-  if (dir.y > 0.015) {
-    vec2 cloudUV = dir.xz / (dir.y + 0.16) * 0.82 + vec2(uTime * 0.0035, -uTime * 0.0022);
-    float baseC = fbm(cloudUV * 1.55);
-    float detailC = fbm(cloudUV * 3.4 + vec2(4.2, -2.1));
-    float density = smoothstep(0.47, 0.78, baseC * 0.74 + detailC * 0.26);
-
-    vec2 sunStep = sunD.xz / (sunD.y + 0.35) * 0.11;
-    float lightSample = fbm((cloudUV + sunStep) * 1.55);
-    float lit = clamp((baseC - lightSample) * 2.6 + 0.56, 0.0, 1.0);
-    float silverLining = pow(sunDot, 6.0) * 0.65 * (1.0 - density * 0.5);
-
-    vec3 cCol = mix(uCloudBottom, uCloudTop, lit);
-    cCol += uSunColor * silverLining;
-
-    float horizonFade = smoothstep(0.015, 0.16, dir.y) * smoothstep(0.96, 0.55, dir.y);
-    sky = mix(sky, cCol, density * horizonFade * 0.84);
-  }
-
-  if (dir.y < 0.0) {
-    sky = mix(uSkyHorizon * 0.76, uSkyZenith * 0.32, smoothstep(0.0, -0.25, dir.y));
-  }
-
-  fragColor = vec4(sky, 1.0);
-}`;
-
-const WATER_VS = `#version 300 es
-precision highp float;
-layout(location = 0) in vec3 aPos;
-uniform mat4 uViewProj;
-out vec3 vWorldPos;
-void main() {
-  vWorldPos = aPos;
-  gl_Position = uViewProj * vec4(aPos, 1.0);
-}`;
-
-const WATER_FS = `#version 300 es
-precision highp float;
-in vec3 vWorldPos;
-out vec4 fragColor;
-
-uniform vec3 uCamPos;
-uniform vec3 uSunDir;
-uniform vec3 uSunColor;
-uniform vec3 uSkyHorizon;
-uniform vec3 uSkyZenith;
-uniform vec3 uWaterDeep;
-uniform vec3 uWaterShallow;
-uniform vec3 uFogColor;
-uniform float uFogDensity;
-uniform float uTime;
-
-float waterHash(vec2 p) {
-  p = fract(p * vec2(127.1, 311.7));
-  p += dot(p, p + 34.23);
-  return fract(p.x * p.y);
-}
-float waterNoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(waterHash(i), waterHash(i + vec2(1.0, 0.0)), f.x),
-    mix(waterHash(i + vec2(0.0, 1.0)), waterHash(i + vec2(1.0, 1.0)), f.x),
-    f.y
-  );
-}
-
-vec3 waveNormal(vec2 p, float t, float dist) {
-  float att = 1.0 - smoothstep(220.0, 1650.0, dist);
-  float nA = waterNoise(p * 0.018 + vec2(t * 0.14, -t * 0.09));
-  float nB = waterNoise(p * 0.055 + vec2(-t * 0.20, t * 0.16));
-  float nC = waterNoise(p * 0.140 + vec2(t * 0.28, t * 0.22));
-  float nx = (nA - 0.5) * 0.075 + (nB - 0.5) * 0.055 * att + (nC - 0.5) * 0.036 * att;
-  float nz = (waterNoise(p * 0.018 + vec2(4.1 + t * 0.12, 2.3 - t * 0.10)) - 0.5) * 0.075
-           + (waterNoise(p * 0.055 + vec2(7.3 - t * 0.18, 1.7 + t * 0.15)) - 0.5) * 0.055 * att;
-  return normalize(vec3(-nx, 1.0, -nz));
-}
-
-void main() {
-  vec3 toCam = uCamPos - vWorldPos;
-  float dist = length(toCam);
-  vec3 V = toCam / max(dist, 0.001);
-  vec3 L = normalize(uSunDir);
-
-  vec3 N = waveNormal(vWorldPos.xz, uTime, dist);
-  float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
-  float shoal = smoothstep(2800.0, 320.0, length(vWorldPos.xz)) * 0.48;
-  vec3 baseWater = mix(uWaterDeep, uWaterShallow, shoal);
-
-  vec3 R = reflect(-V, N);
-  vec3 skyRefl = mix(uSkyHorizon, uSkyZenith, clamp(R.y * 1.9, 0.0, 1.0));
-
-  vec3 H = normalize(L + V);
-  float specBroad = pow(max(dot(N, H), 0.0), 42.0) * 0.42;
-  float specSharp = pow(max(dot(N, H), 0.0), 280.0) * 2.2;
-
-  vec3 col = mix(baseWater, skyRefl, clamp(0.14 + fresnel * 0.76, 0.0, 0.90));
-  col += uSunColor * (specBroad + specSharp);
-
-  float fogF = 1.0 - exp(-pow(dist * uFogDensity, 1.45));
-  col = mix(col, uFogColor, clamp(fogF, 0.0, 0.96));
-
-  fragColor = vec4(col, 1.0);
-}`;
-
-const LIT_VS = `#version 300 es
-precision highp float;
-layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec3 aNorm;
-layout(location = 2) in vec3 aColor;
-layout(location = 3) in vec2 aMat;
-layout(location = 4) in vec2 aUv;
-
-uniform mat4 uModel;
-uniform mat4 uViewProj;
-
-out vec3 vWorldPos;
-out vec3 vNorm;
-out vec3 vColor;
-out vec2 vMat;
-out vec2 vUv;
-
-void main() {
-  vec4 wp = uModel * vec4(aPos, 1.0);
-  vWorldPos = wp.xyz;
-  vNorm = normalize(mat3(uModel) * aNorm);
-  vColor = aColor;
-  vMat = aMat;
-  vUv = aUv;
-  gl_Position = uViewProj * wp;
-}`;
-
-const LIT_FS = `#version 300 es
-precision highp float;
-in vec3 vWorldPos;
-in vec3 vNorm;
-in vec3 vColor;
-in vec2 vMat;
-in vec2 vUv;
-out vec4 fragColor;
-
-uniform vec3 uCamPos;
-uniform vec3 uSunDir;
-uniform vec3 uSunColor;
-uniform vec3 uAmbientSky;
-uniform vec3 uAmbientGround;
-uniform vec3 uFogColor;
-uniform float uFogDensity;
-uniform vec3 uTint;
-uniform float uFogScale;
-uniform int uTexMode;
-uniform sampler2D uDetailTex;
-
-void main() {
-  vec3 N = normalize(vNorm);
-  vec3 L = normalize(uSunDir);
-  vec3 toCam = uCamPos - vWorldPos;
-  float dist = length(toCam);
-  vec3 V = toCam / max(dist, 0.001);
-
-  vec3 base = vColor * uTint;
-  float gloss = vMat.x;
-  float em = vMat.y;
-
-  // Apply procedural PBR detail texture based on surface type
-  if (uTexMode == 1) {
-    // Terrain: dual-scale granite/pine/snow micro-albedo + subtle shoreline foam!
-    vec3 tNear = texture(uDetailTex, vUv).rgb;
-    vec3 tFar = texture(uDetailTex, vUv * 0.24).rgb;
-    float detailMix = mix(tNear.r, tFar.r, smoothstep(420.0, 2600.0, dist));
-    float slope = 1.0 - clamp(N.y, 0.0, 1.0);
-    float contrast = mix(0.68, 1.12, smoothstep(0.16, 0.48, slope));
-    base *= mix(1.0, detailMix * 1.24, contrast * 0.72);
-
-    // Subtle crisp alpine shoreline foam rim
-    float shore = smoothstep(2.4, 0.15, abs(vWorldPos.y - 0.65)) * smoothstep(0.0, 0.65, vWorldPos.y);
-    base = mix(base, vec3(0.86, 0.91, 0.93), shore * 0.44);
-
-    // Subtle micro-normal relief from texture derivatives
-    float bump = (tNear.r - 0.78) * 0.34 * (1.0 - smoothstep(350.0, 2100.0, dist));
-    N = normalize(N + vec3(bump, 0.0, -bump * 0.7));
-  } else if (uTexMode == 2 && em < 0.5) {
-    // Fighter aircraft metallic riveted panel skin (keeps canopy glass & nav lights clean!)
-    vec3 skin = texture(uDetailTex, vUv).rgb;
-    float skinStrength = gloss > 0.88 ? 0.10 : 0.68;
-    base *= mix(1.0, skin.r * 1.18, skinStrength);
-    gloss = clamp(gloss * (0.85 + skin.r * 0.25), 0.0, 1.0);
-  } else if (uTexMode == 3) {
-    // Weathered asphalt runway & carrier non-skid flight deck
-    vec3 deck = texture(uDetailTex, vUv).rgb;
-    base *= mix(1.0, deck.r * 1.22, 0.78);
-  }
-
-  float ndl = max(dot(N, L), 0.0);
-  float wrapDiff = max((dot(N, L) + 0.22) / 1.22, 0.0);
-  vec3 hemi = mix(uAmbientGround, uAmbientSky, N.y * 0.5 + 0.5);
-
-  vec3 lit = base * (hemi * 0.84 + uSunColor * (ndl * 0.96 + wrapDiff * 0.15));
-
-  if (gloss > 0.02) {
-    vec3 H = normalize(L + V);
-    float specPow = mix(14.0, 112.0, gloss);
-    float spec = pow(max(dot(N, H), 0.0), specPow) * gloss * 1.22;
-    float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * gloss * 0.38;
-    lit += uSunColor * spec + uAmbientSky * rim;
-  }
-
-  lit += base * em;
-
-  float fogF = (1.0 - exp(-pow(dist * uFogDensity, 1.42))) * uFogScale;
-  fogF *= (1.0 - clamp(em * 0.32, 0.0, 0.74));
-  vec3 col = mix(lit, uFogColor, clamp(fogF, 0.0, 0.95));
-
-  col = col / (col + vec3(0.86)) * 1.60;
-  fragColor = vec4(col, 1.0);
-}`;
-
-const ADDITIVE_VS = `#version 300 es
-precision highp float;
-layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec3 aNorm;
-layout(location = 2) in vec3 aColor;
-layout(location = 3) in vec2 aMat;
-
-uniform mat4 uModel;
-uniform mat4 uViewProj;
-out vec3 vColor;
-out float vEmissive;
-
-void main() {
-  vColor = aColor;
-  vEmissive = aMat.y;
-  gl_Position = uViewProj * uModel * vec4(aPos, 1.0);
-}`;
-
-const ADDITIVE_FS = `#version 300 es
-precision highp float;
-in vec3 vColor;
-in float vEmissive;
-uniform vec3 uTint;
-uniform float uAlpha;
-out vec4 fragColor;
-void main() {
-  fragColor = vec4(vColor * uTint * max(1.0, vEmissive), uAlpha);
-}`;
-
-const TRAIL_VS = `#version 300 es
-precision highp float;
-layout(location = 0) in vec3 aPos;
-layout(location = 1) in float aAlpha;
-uniform mat4 uViewProj;
-out float vAlpha;
-void main() {
-  vAlpha = aAlpha;
-  gl_Position = uViewProj * vec4(aPos, 1.0);
-}`;
-
-const TRAIL_FS = `#version 300 es
-precision highp float;
-in float vAlpha;
-uniform vec3 uColor;
-out vec4 fragColor;
-void main() {
-  fragColor = vec4(uColor, vAlpha);
-}`;
-
-function compileShader(gl, type, src) {
-  const s = gl.createShader(type);
-  gl.shaderSource(s, src);
-  gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-    throw new Error(`Shader compile error: ${gl.getShaderInfoLog(s)}`);
-  }
-  return s;
-}
-
-function createProgram(gl, vsSrc, fsSrc) {
-  const prog = gl.createProgram();
-  gl.attachShader(prog, compileShader(gl, gl.VERTEX_SHADER, vsSrc));
-  gl.attachShader(prog, compileShader(gl, gl.FRAGMENT_SHADER, fsSrc));
-  gl.linkProgram(prog);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-    throw new Error(`Program link error: ${gl.getProgramInfoLog(prog)}`);
-  }
-  return prog;
-}
-
-function createLitVao(gl, data, indices = null) {
-  const vao = gl.createVertexArray();
-  gl.bindVertexArray(vao);
-  const vbo = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-
-  const stride = VERTEX_STRIDE * 4;
-  gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
-  gl.enableVertexAttribArray(1);
-  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 12);
-  gl.enableVertexAttribArray(2);
-  gl.vertexAttribPointer(2, 3, gl.FLOAT, false, stride, 24);
-  gl.enableVertexAttribArray(3);
-  gl.vertexAttribPointer(3, 2, gl.FLOAT, false, stride, 36);
-  gl.enableVertexAttribArray(4);
-  gl.vertexAttribPointer(4, 2, gl.FLOAT, false, stride, 44);
-
-  let ibo = null;
-  let count = data.length / VERTEX_STRIDE;
-  if (indices) {
-    ibo = gl.createBuffer();
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
-    count = indices.length;
-  }
-  gl.bindVertexArray(null);
-  return { vao, vbo, ibo, count, indexed: Boolean(indices) };
-}
+import * as THREE from '../vendor/three.module.min.js';
+import { CAMERA_MODES, FRIENDLY_CARRIER } from './config.js';
+import { clamp, degToRad } from './math3d.js';
+import { computeCarrierPapi } from './aerodynamics.js';
+import { createNavalTextures } from './textures.js';
+import { buildAllPlayerAircraft, buildEnemyFighterMesh } from './aircraftBuilder.js';
+import { applyAtmospherePreset, buildGuidanceRingMesh, buildNavalTheater } from './fleetBuilder.js';
 
 export class FlightRenderer {
   constructor(canvas) {
     this.canvas = canvas;
-    const gl = canvas.getContext('webgl2', {
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
       antialias: true,
       alpha: false,
-      depth: true,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: true,
     });
-    if (!gl) throw new Error('WebGL2 is required to run Kestrel Horizon.');
-    this.gl = gl;
+    this.renderer.setPixelRatio(1); // Main loop sizes backing buffer explicitly
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-    this.textures = createProceduralTextures(gl);
-    this.initPrograms();
-    this.initStaticGeometry();
-    this.identityMat = mat4Identity();
-    this.tempModel = new Float32Array(16);
-  }
+    this.scene = new THREE.Scene();
+    this.threeCam = new THREE.PerspectiveCamera(58, 16 / 9, 0.35, 22000);
+    this.textures = createNavalTextures();
 
-  initPrograms() {
-    const gl = this.gl;
-    this.skyProg = createProgram(gl, SKY_VS, SKY_FS);
-    this.waterProg = createProgram(gl, WATER_VS, WATER_FS);
-    this.litProg = createProgram(gl, LIT_VS, LIT_FS);
-    this.addProg = createProgram(gl, ADDITIVE_VS, ADDITIVE_FS);
-    this.trailProg = createProgram(gl, TRAIL_VS, TRAIL_FS);
+    // Lighting rig: sunset sun + sky/ocean hemisphere + cool-warm aft fill light so metallic jets gleam crisply!
+    this.sunLight = new THREE.DirectionalLight(0xffcb8c, 2.85);
+    this.sunLight.position.set(840, 190, -510);
+    this.scene.add(this.sunLight);
 
-    this.uSky = {
-      invVP: gl.getUniformLocation(this.skyProg, 'uInvViewProj'),
-      camPos: gl.getUniformLocation(this.skyProg, 'uCamPos'),
-      sunDir: gl.getUniformLocation(this.skyProg, 'uSunDir'),
-      sunColor: gl.getUniformLocation(this.skyProg, 'uSunColor'),
-      skyZenith: gl.getUniformLocation(this.skyProg, 'uSkyZenith'),
-      skyMid: gl.getUniformLocation(this.skyProg, 'uSkyMid'),
-      skyHorizon: gl.getUniformLocation(this.skyProg, 'uSkyHorizon'),
-      cloudTop: gl.getUniformLocation(this.skyProg, 'uCloudTop'),
-      cloudBottom: gl.getUniformLocation(this.skyProg, 'uCloudBottom'),
-      sunGlow: gl.getUniformLocation(this.skyProg, 'uSunGlow'),
-      time: gl.getUniformLocation(this.skyProg, 'uTime'),
-    };
+    this.fillLight = new THREE.DirectionalLight(0xaac8f0, 1.45);
+    this.fillLight.position.set(-520, 460, 380);
+    this.scene.add(this.fillLight);
 
-    this.uWater = {
-      vp: gl.getUniformLocation(this.waterProg, 'uViewProj'),
-      camPos: gl.getUniformLocation(this.waterProg, 'uCamPos'),
-      sunDir: gl.getUniformLocation(this.waterProg, 'uSunDir'),
-      sunColor: gl.getUniformLocation(this.waterProg, 'uSunColor'),
-      skyHorizon: gl.getUniformLocation(this.waterProg, 'uSkyHorizon'),
-      skyZenith: gl.getUniformLocation(this.waterProg, 'uSkyZenith'),
-      waterDeep: gl.getUniformLocation(this.waterProg, 'uWaterDeep'),
-      waterShallow: gl.getUniformLocation(this.waterProg, 'uWaterShallow'),
-      fogColor: gl.getUniformLocation(this.waterProg, 'uFogColor'),
-      fogDensity: gl.getUniformLocation(this.waterProg, 'uFogDensity'),
-      time: gl.getUniformLocation(this.waterProg, 'uTime'),
-    };
+    this.hemiLight = new THREE.HemisphereLight(0x8bb4de, 0x304254, 1.48);
+    this.scene.add(this.hemiLight);
 
-    this.uLit = {
-      model: gl.getUniformLocation(this.litProg, 'uModel'),
-      vp: gl.getUniformLocation(this.litProg, 'uViewProj'),
-      camPos: gl.getUniformLocation(this.litProg, 'uCamPos'),
-      sunDir: gl.getUniformLocation(this.litProg, 'uSunDir'),
-      sunColor: gl.getUniformLocation(this.litProg, 'uSunColor'),
-      ambSky: gl.getUniformLocation(this.litProg, 'uAmbientSky'),
-      ambGround: gl.getUniformLocation(this.litProg, 'uAmbientGround'),
-      fogColor: gl.getUniformLocation(this.litProg, 'uFogColor'),
-      fogDensity: gl.getUniformLocation(this.litProg, 'uFogDensity'),
-      tint: gl.getUniformLocation(this.litProg, 'uTint'),
-      fogScale: gl.getUniformLocation(this.litProg, 'uFogScale'),
-      texMode: gl.getUniformLocation(this.litProg, 'uTexMode'),
-      detailTex: gl.getUniformLocation(this.litProg, 'uDetailTex'),
-    };
+    // Naval theater (sky dome, animated ocean, distant horizon peaks, friendly & enemy fleets)
+    this.theater = buildNavalTheater(this.textures);
+    this.scene.add(this.theater.sky);
+    this.scene.add(this.theater.ocean);
+    this.scene.add(this.theater.horizon);
+    this.scene.add(this.theater.friendlyCarrier);
+    for (const esc of this.theater.friendlyEscorts) this.scene.add(esc);
+    this.scene.add(this.theater.enemyCarrier);
+    for (const esc of this.theater.enemyEscorts) this.scene.add(esc);
 
-    this.uAdd = {
-      model: gl.getUniformLocation(this.addProg, 'uModel'),
-      vp: gl.getUniformLocation(this.addProg, 'uViewProj'),
-      tint: gl.getUniformLocation(this.addProg, 'uTint'),
-      alpha: gl.getUniformLocation(this.addProg, 'uAlpha'),
-    };
+    // Bake glossy PMREM sky reflection environment map once from our procedural sky dome!
+    this.bakeSkyEnvironment();
 
-    this.uTrail = {
-      vp: gl.getUniformLocation(this.trailProg, 'uViewProj'),
-      color: gl.getUniformLocation(this.trailProg, 'uColor'),
-    };
-  }
-
-  initStaticGeometry() {
-    const gl = this.gl;
-
-    this.skyVao = gl.createVertexArray();
-    gl.bindVertexArray(this.skyVao);
-    const skyVbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, skyVbo);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-
-    const S = 18000;
-    const waterVerts = new Float32Array([
-      -S, WORLD.seaLevel, -S,
-      -S, WORLD.seaLevel, S,
-      S, WORLD.seaLevel, -S,
-      S, WORLD.seaLevel, -S,
-      -S, WORLD.seaLevel, S,
-      S, WORLD.seaLevel, S,
-    ]);
-    this.waterVao = gl.createVertexArray();
-    gl.bindVertexArray(this.waterVao);
-    const waterVbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, waterVbo);
-    gl.bufferData(gl.ARRAY_BUFFER, waterVerts, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
-    gl.bindVertexArray(null);
-
-    const terrain = buildTerrainMesh(232);
-    this.terrainMesh = createLitVao(gl, terrain.verts, terrain.indices);
-
-    const airfields = buildAirfieldsMesh();
-    this.airfieldsDeckMesh = createLitVao(gl, airfields.deck);
-    this.airfieldsPropsMesh = createLitVao(gl, airfields.props);
-
-    const carrier = buildCarrierMesh();
-    this.carrierDeckMesh = createLitVao(gl, carrier.deck);
-    this.carrierHullMesh = createLitVao(gl, carrier.hull);
-
-    this.bridgeMesh = createLitVao(gl, buildBridgeMesh());
-
-    const ringParts = buildRingGateMesh();
-    this.ringSolidMesh = createLitVao(gl, ringParts.solid);
-    this.ringGlowMesh = createLitVao(gl, ringParts.glow);
-    this.lampMesh = createLitVao(gl, buildUnitLampMesh());
-
-    // Build all 3 selectable fighter jets + 3D cockpit
-    const allAc = buildAllAircraftMeshes();
-    this.jetMeshes = {};
-    for (const [id, parts] of Object.entries(allAc.jets)) {
-      this.jetMeshes[id] = {
-        body: createLitVao(gl, parts.body),
-        gear: createLitVao(gl, parts.gear),
-        flaps: createLitVao(gl, parts.flaps),
-        burnerOuter: createLitVao(gl, parts.burnerOuter),
-        burnerCore: createLitVao(gl, parts.burnerCore),
-      };
+    // Player 3 selectable PBR jets + 3D fighter cockpit
+    this.playerModels = buildAllPlayerAircraft(this.textures);
+    for (const id of ['kf21', 'vx14', 'a12']) {
+      this.playerModels[id].root.visible = false;
+      this.scene.add(this.playerModels[id].root);
     }
-    this.cockpitMesh = createLitVao(gl, allAc.cockpit);
-    this.cockpitGlassMesh = createLitVao(gl, allAc.cockpitGlass);
+    this.playerModels.cockpit.visible = false;
+    this.scene.add(this.playerModels.cockpit);
 
-    this.trailVao = gl.createVertexArray();
-    gl.bindVertexArray(this.trailVao);
-    this.trailVbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.trailVbo);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 16, 0);
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 16, 12);
-    gl.bindVertexArray(null);
+    // Dynamic muzzle flash light on nose gun
+    this.muzzleLight = new THREE.PointLight(0xffb844, 0, 26, 1.5);
+    this.scene.add(this.muzzleLight);
+
+    // Guidance ring pool (up to 4 rings)
+    this.ringPool = [];
+    for (let i = 0; i < 4; i++) {
+      const r = buildGuidanceRingMesh();
+      r.visible = false;
+      this.scene.add(r);
+      this.ringPool.push(r);
+    }
+
+    // Enemy fighter pool (up to 6 bandits)
+    this.enemyFighterPool = [];
+    for (let i = 0; i < 6; i++) {
+      const m = buildEnemyFighterMesh(this.textures);
+      m.visible = false;
+      this.scene.add(m);
+      this.enemyFighterPool.push(m);
+    }
+
+    // Combat VFX pools (tracers, missiles + smoke ribbons, flak clouds, explosions, smoke puffs, wingtip contrails)
+    this.initCombatVfxPools();
+    this.activeAtmosphere = null;
+  }
+
+  bakeSkyEnvironment() {
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const envScene = new THREE.Scene();
+      const skyClone = this.theater.sky.clone();
+      skyClone.material = this.theater.sky.material.clone();
+      envScene.add(skyClone);
+      const envRT = pmrem.fromScene(envScene, 0.04);
+      this.scene.environment = envRT.texture;
+      pmrem.dispose();
+    } catch {
+      // Fallback safely if PMREM unavailable
+    }
+  }
+
+  initCombatVfxPools() {
+    // 1. Friendly & Hostile Tracer Bolts (Instanced sleek glowing cylinders!)
+    const tracerGeo = new THREE.CylinderGeometry(0.18, 0.18, 1.0, 5);
+    tracerGeo.rotateX(Math.PI * 0.5);
+    this.friendlyTracerPool = this.makePool(64, () => {
+      const m = new THREE.Mesh(
+        tracerGeo,
+        new THREE.MeshBasicMaterial({ color: 0xffe266, blending: THREE.AdditiveBlending, depthWrite: false }),
+      );
+      m.visible = false;
+      this.scene.add(m);
+      return m;
+    });
+    this.hostileTracerPool = this.makePool(90, () => {
+      const m = new THREE.Mesh(
+        tracerGeo,
+        new THREE.MeshBasicMaterial({ color: 0xff4622, blending: THREE.AdditiveBlending, depthWrite: false }),
+      );
+      m.visible = false;
+      this.scene.add(m);
+      return m;
+    });
+
+    // 2. Active Homing Missiles + Thick White Smoke Ribbon Trails!
+    this.missilePool = this.makePool(10, () => {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.16, 0.16, 3.2, 8),
+        new THREE.MeshStandardMaterial({ color: 0xf0f4f8, metalness: 0.4, roughness: 0.35 }),
+      );
+      body.rotation.x = Math.PI * 0.5;
+      g.add(body);
+      const flare = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: this.textures.flareSprite,
+          color: 0xffaa38,
+          transparent: true,
+          opacity: 0.96,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      flare.scale.set(6.5, 6.5, 1);
+      flare.position.z = 1.9;
+      g.add(flare);
+      g.visible = false;
+      this.scene.add(g);
+
+      // Sleek twisting white missile smoke ribbon
+      const maxPts = 52;
+      const trailGeo = new THREE.BufferGeometry();
+      trailGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(maxPts * 6 * 3), 3));
+      const trailMat = new THREE.MeshBasicMaterial({
+        color: 0xf6f0e6,
+        transparent: true,
+        opacity: 0.44,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const trailMesh = new THREE.Mesh(trailGeo, trailMat);
+      trailMesh.frustumCulled = false;
+      trailMesh.visible = false;
+      this.scene.add(trailMesh);
+      return { mesh: g, trailMesh, trailGeo };
+    });
+
+    // 3. AA Flak Burst Clouds (dark billowing smoke + bright orange flash core!)
+    this.flakPool = this.makePool(36, () => {
+      const dark = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: this.textures.smokeSprite,
+          color: 0x1e1c20,
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+        }),
+      );
+      const flash = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: this.textures.flareSprite,
+          color: 0xff7622,
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      dark.visible = false;
+      flash.visible = false;
+      this.scene.add(dark);
+      this.scene.add(flash);
+      return { dark, flash };
+    });
+
+    // 4. Multi-Layer Fiery Explosions (bright orange-white fireball + soft glowing shockwave plume!)
+    this.explosionPool = this.makePool(16, () => {
+      const core = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: this.textures.flareSprite,
+          color: 0xffaa38,
+          transparent: true,
+          opacity: 0.98,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      const ring = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: this.textures.smokeSprite,
+          color: 0xff5a18,
+          transparent: true,
+          opacity: 0.72,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      core.visible = false;
+      ring.visible = false;
+      this.scene.add(core);
+      this.scene.add(ring);
+      return { core, ring };
+    });
+
+    // 5. Rising Dark Smoke Puffs (burning enemy ships & explosion trails)
+    this.smokePool = this.makePool(90, () => {
+      const spr = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: this.textures.smokeSprite,
+          color: 0x242226,
+          transparent: true,
+          opacity: 0.72,
+          depthWrite: false,
+        }),
+      );
+      spr.visible = false;
+      this.scene.add(spr);
+      return spr;
+    });
+
+    // 6. Player Wingtip Contrail Ribbons (Left & Right)
+    this.contrails = [0, 1].map(() => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(64 * 6 * 3), 3));
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xf7f9fc,
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.frustumCulled = false;
+      this.scene.add(mesh);
+      return { mesh, geo };
+    });
+  }
+
+  makePool(count, factory) {
+    const arr = [];
+    for (let i = 0; i < count; i++) arr.push(factory());
+    return arr;
+  }
+
+  updateRibbonGeometry(geo, points, baseWidth, cameraPos) {
+    if (!points || points.length < 2) {
+      geo.setDrawRange(0, 0);
+      return false;
+    }
+    const posAttr = geo.getAttribute('position');
+    const arr = posAttr.array;
+    let ptr = 0;
+    const maxSegs = Math.min(points.length - 1, Math.floor(arr.length / 18));
+
+    for (let i = 0; i < maxSegs; i++) {
+      const p0 = points[i];
+      const p1 = points[i + 1];
+      const t0 = i / maxSegs;
+      const t1 = (i + 1) / maxSegs;
+      const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2];
+      // Billboard ribbon perpendicular to camera view vector so trails look volumetric from every angle!
+      const vx = cameraPos[0] - p0[0], vy = cameraPos[1] - p0[1], vz = cameraPos[2] - p0[2];
+      let sx = dy * vz - dz * vy;
+      let sy = dz * vx - dx * vz;
+      let sz = dx * vy - dy * vx;
+      const sl = Math.hypot(sx, sy, sz) || 1;
+      sx /= sl; sy /= sl; sz /= sl;
+
+      const w0 = baseWidth * (1.85 - t0 * 1.1);
+      const w1 = baseWidth * (1.85 - t1 * 1.1);
+
+      const l0x = p0[0] - sx * w0, l0y = p0[1] - sy * w0, l0z = p0[2] - sz * w0;
+      const r0x = p0[0] + sx * w0, r0y = p0[1] + sy * w0, r0z = p0[2] + sz * w0;
+      const l1x = p1[0] - sx * w1, l1y = p1[1] - sy * w1, l1z = p1[2] - sz * w1;
+      const r1x = p1[0] + sx * w1, r1y = p1[1] + sy * w1, r1z = p1[2] + sz * w1;
+
+      arr[ptr++] = l0x; arr[ptr++] = l0y; arr[ptr++] = l0z;
+      arr[ptr++] = r0x; arr[ptr++] = r0y; arr[ptr++] = r0z;
+      arr[ptr++] = r1x; arr[ptr++] = r1y; arr[ptr++] = r1z;
+
+      arr[ptr++] = l0x; arr[ptr++] = l0y; arr[ptr++] = l0z;
+      arr[ptr++] = r1x; arr[ptr++] = r1y; arr[ptr++] = r1z;
+      arr[ptr++] = l1x; arr[ptr++] = l1y; arr[ptr++] = l1z;
+    }
+
+    posAttr.needsUpdate = true;
+    geo.setDrawRange(0, maxSegs * 6);
+    return true;
   }
 
   resize(width, height) {
     if (this.canvas.width !== width || this.canvas.height !== height) {
-      this.canvas.width = width;
-      this.canvas.height = height;
+      this.renderer.setSize(width, height, false);
     }
-    this.gl.viewport(0, 0, width, height);
+    this.threeCam.aspect = width / Math.max(1, height);
+    this.threeCam.updateProjectionMatrix();
   }
 
-  drawLit(mesh, modelMat, tint = [1, 1, 1], fogScale = 1.0, texMode = 0, texture = null) {
-    const gl = this.gl;
-    gl.uniformMatrix4fv(this.uLit.model, false, modelMat);
-    gl.uniform3fv(this.uLit.tint, tint);
-    gl.uniform1f(this.uLit.fogScale, fogScale);
-    gl.uniform1i(this.uLit.texMode, texMode);
-    if (texture) {
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.uniform1i(this.uLit.detailTex, 0);
+  render(camera, ac, mission, combat, timeSec, renderPos = ac.pos, renderQuat = ac.quat) {
+    // 1. Sync Three.js camera with our custom smooth camera matrices
+    this.threeCam.fov = camera.fovDeg;
+    this.threeCam.near = camera.mode === CAMERA_MODES.COCKPIT ? 0.25 : 0.6;
+    this.threeCam.far = 22000;
+    this.threeCam.position.set(camera.pos[0], camera.pos[1], camera.pos[2]);
+    this.threeCam.up.set(camera.up[0], camera.up[1], camera.up[2]);
+    this.threeCam.lookAt(camera.target[0], camera.target[1], camera.target[2]);
+    this.threeCam.updateProjectionMatrix();
+    this.threeCam.updateMatrixWorld();
+
+    // 2. Apply Atmosphere preset if mission switched
+    const atmoKey = mission.def.atmosphere ?? 'sunset';
+    if (this.activeAtmosphere !== atmoKey) {
+      this.activeAtmosphere = atmoKey;
+      const { preset, sunVec } = applyAtmospherePreset(this.theater, atmoKey);
+      this.sunLight.position.copy(sunVec).multiplyScalar(1200);
+      this.sunLight.color.setRGB(...preset.sunColor);
+      this.scene.fog = new THREE.FogExp2(new THREE.Color(...preset.fogColor).getHex(), preset.fogDensity);
     }
-    gl.bindVertexArray(mesh.vao);
-    if (mesh.indexed) {
-      gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+
+    // Keep sky dome centered on camera & advance ocean/cloud time
+    this.theater.sky.position.set(camera.pos[0], 0, camera.pos[2]);
+    this.theater.sky.material.uniforms.uTime.value = timeSec;
+    this.theater.ocean.material.uniforms.uTime.value = timeSec;
+
+    // Spin carrier radar masts & update live 4-lamp Optical Landing System (PAPI/Meatball)!
+    this.theater.friendlyCarrier.userData.radarBar.rotation.y = timeSec * 1.4;
+    this.theater.enemyCarrier.userData.radarBar.rotation.y = -timeSec * 1.2;
+    const { lamps } = computeCarrierPapi(FRIENDLY_CARRIER, renderPos);
+    const papiSpr = this.theater.friendlyCarrier.userData.papiSprites;
+    for (let i = 0; i < papiSpr.length; i++) {
+      papiSpr[i].material.color.setHex(lamps[i].isWhite ? 0xfff8e4 : 0xff2824);
+    }
+
+    // 3. Position & animate Active Player Fighter Jet (or 3D Fighter Cockpit!)
+    for (const id of ['kf21', 'vx14', 'a12']) {
+      this.playerModels[id].root.visible = false;
+    }
+    this.playerModels.cockpit.visible = false;
+
+    if (camera.mode === CAMERA_MODES.COCKPIT) {
+      const cp = this.playerModels.cockpit;
+      cp.visible = true;
+      cp.position.set(renderPos[0], renderPos[1], renderPos[2]);
+      cp.quaternion.set(renderQuat[0], renderQuat[1], renderQuat[2], renderQuat[3]);
     } else {
-      gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
-    }
-  }
+      const jet = this.playerModels[ac.aircraftId] ?? this.playerModels.kf21;
+      jet.root.visible = true;
+      jet.root.position.set(renderPos[0], renderPos[1], renderPos[2]);
+      jet.root.quaternion.set(renderQuat[0], renderQuat[1], renderQuat[2], renderQuat[3]);
 
-  render(camera, ac, mission, timeSec, renderPos = ac.pos, renderQuat = ac.quat) {
-    const gl = this.gl;
-    const preset = ATMOSPHERE_PRESETS[mission.def.atmosphere] ?? ATMOSPHERE_PRESETS.golden;
-    const sunDir = v3Norm(preset.sunDir);
-    const jet = this.jetMeshes[ac.aircraftId] ?? this.jetMeshes.kf21;
+      // Animated hinged dorsal speedbrake panel (opens sharply up to 54 deg when braking!)
+      jet.airbrakePivot.rotation.x = ac.brakePos * degToRad(54);
 
-    gl.enable(gl.DEPTH_TEST);
-    gl.depthFunc(gl.LEQUAL);
-    gl.disable(gl.CULL_FACE);
-    gl.clear(gl.DEPTH_BUFFER_BIT);
+      // Animated trailing-edge flaps
+      jet.flapsGroup.visible = ac.flapPos > 0.02;
+      jet.flapsGroup.rotation.x = -ac.flapPos * degToRad(26);
 
-    // 1. Atmospheric Sky Dome with Backlit Cumulus Clouds
-    gl.depthMask(false);
-    gl.useProgram(this.skyProg);
-    gl.uniformMatrix4fv(this.uSky.invVP, false, camera.invViewProj);
-    gl.uniform3fv(this.uSky.camPos, camera.pos);
-    gl.uniform3fv(this.uSky.sunDir, sunDir);
-    gl.uniform3fv(this.uSky.sunColor, preset.sunColor);
-    gl.uniform3fv(this.uSky.skyZenith, preset.skyZenith);
-    gl.uniform3fv(this.uSky.skyMid, preset.skyMid);
-    gl.uniform3fv(this.uSky.skyHorizon, preset.skyHorizon);
-    gl.uniform3fv(this.uSky.cloudTop, preset.cloudTop);
-    gl.uniform3fv(this.uSky.cloudBottom, preset.cloudBottom);
-    gl.uniform1f(this.uSky.sunGlow, preset.sunGlowStrength);
-    gl.uniform1f(this.uSky.time, timeSec);
-    gl.bindVertexArray(this.skyVao);
-    gl.drawArrays(gl.TRIANGLES, 0, 6);
-    gl.depthMask(true);
+      // Animated retractable landing gear
+      jet.gearGroup.visible = ac.gearPos > 0.03;
+      jet.gearGroup.scale.set(1, Math.max(0.05, ac.gearPos), 1);
+      jet.gearGroup.position.y = (1 - ac.gearPos) * 1.0;
 
-    // 2. Animated Sunlit Ocean
-    gl.useProgram(this.waterProg);
-    gl.uniformMatrix4fv(this.uWater.vp, false, camera.viewProj);
-    gl.uniform3fv(this.uWater.camPos, camera.pos);
-    gl.uniform3fv(this.uWater.sunDir, sunDir);
-    gl.uniform3fv(this.uWater.sunColor, preset.sunColor);
-    gl.uniform3fv(this.uWater.skyHorizon, preset.skyHorizon);
-    gl.uniform3fv(this.uWater.skyZenith, preset.skyZenith);
-    gl.uniform3fv(this.uWater.waterDeep, preset.waterDeep);
-    gl.uniform3fv(this.uWater.waterShallow, preset.waterShallow);
-    gl.uniform3fv(this.uWater.fogColor, preset.fogColor);
-    gl.uniform1f(this.uWater.fogDensity, preset.fogDensity);
-    gl.uniform1f(this.uWater.time, timeSec);
-    gl.bindVertexArray(this.waterVao);
-    gl.drawArrays(gl.TRIANGLES, 0, 6);
+      // Mach-diamond afterburner plumes + pulsing tail PointLight
+      const showBurner = ac.throttle > 0.24 && ac.fuel > 0;
+      jet.burnerGroup.visible = showBurner;
+      if (showBurner) {
+        const flicker = 0.94 + Math.sin(timeSec * 58) * 0.06;
+        const lenScale = (0.32 + ac.throttle * 0.85) * flicker;
+        const radScale = 0.78 + Math.max(0, ac.throttle - 0.85) * 0.45;
+        jet.burnerGroup.scale.set(radScale, radScale, lenScale);
+        jet.burnerGroup.userData.tailLight.intensity = ac.afterburnerActive ? 4.2 * flicker : 1.4;
+      } else {
+        jet.burnerGroup.userData.tailLight.intensity = 0;
+      }
 
-    // 3. Textured Lit World Geometry
-    gl.useProgram(this.litProg);
-    gl.uniformMatrix4fv(this.uLit.vp, false, camera.viewProj);
-    gl.uniform3fv(this.uLit.camPos, camera.pos);
-    gl.uniform3fv(this.uLit.sunDir, sunDir);
-    gl.uniform3fv(this.uLit.sunColor, preset.sunColor);
-    gl.uniform3fv(this.uLit.ambSky, preset.ambientSky);
-    gl.uniform3fv(this.uLit.ambGround, preset.ambientGround);
-    gl.uniform3fv(this.uLit.fogColor, preset.fogColor);
-    gl.uniform1f(this.uLit.fogDensity, preset.fogDensity);
+      // Sleek translucent feathered Prandtl-Glauert Mach Vapor Cone
+      const va = clamp(ac.vaporConeAlpha, 0, 1);
+      jet.vaporCone.visible = va > 0.04;
+      if (jet.vaporCone.visible) {
+        const pulse = 0.96 + Math.sin(timeSec * 28) * 0.04;
+        jet.vaporCone.scale.set(pulse, pulse, 0.92 + va * 0.22);
+        jet.vaporCone.userData.matMain.opacity = va * 0.26;
+        jet.vaporCone.userData.matRing.opacity = va * 0.28;
+      }
 
-    // Textured alpine terrain
-    this.drawLit(this.terrainMesh, this.identityMat, [1, 1, 1], 1.0, 1, this.textures.terrain);
-    // Weathered textured runways & carrier deck
-    this.drawLit(this.airfieldsDeckMesh, this.identityMat, [1, 1, 1], 1.0, 3, this.textures.runway);
-    this.drawLit(this.carrierDeckMesh, this.identityMat, [1, 1, 1], 1.0, 3, this.textures.runway);
-    // Airbase buildings, markings, carrier hull/island, and Storm Fjord Suspension Bridge
-    this.drawLit(this.airfieldsPropsMesh, this.identityMat, [1, 1, 1], 1.0, 0);
-    this.drawLit(this.carrierHullMesh, this.identityMat, [1, 1, 1], 1.0, 2, this.textures.aircraft);
-    this.drawLit(this.bridgeMesh, this.identityMat, [1, 1, 1], 1.0, 0);
-
-    // Live 4-lamp PAPI glideslope indicators at each airfield
-    for (const field of AIRFIELDS) {
-      const { lamps } = computePapiLamps(field, renderPos);
-      for (const lamp of lamps) {
-        mat4FromRTS([0, 0, 0, 1], lamp.pos, [3.4, 2.5, 3.4], this.tempModel);
-        this.drawLit(this.lampMesh, this.tempModel, lamp.color, 0.28, 0);
+      // Show remaining underwing missiles matching player's live ammo count
+      for (let i = 0; i < jet.missiles.length; i++) {
+        jet.missiles[i].visible = ac.missileAmmo > i;
       }
     }
 
-    // Mission Target Rings
+    // Dynamic nose muzzle flash light
+    if (combat && combat.muzzleFlashTimer > 0) {
+      this.muzzleLight.intensity = 5.5;
+      this.muzzleLight.position.set(renderPos[0], renderPos[1], renderPos[2]);
+    } else {
+      this.muzzleLight.intensity = 0;
+    }
+
+    // 4. Guidance Rings
     const rings = mission.def.rings;
-    for (let i = mission.activeRingIndex; i < Math.min(rings.length, mission.activeRingIndex + 4); i++) {
-      const r = rings[i];
-      const isNext = i === mission.activeRingIndex;
-      const pulse = isNext ? 1.0 + Math.sin(timeSec * 4.2) * 0.03 : 0.92;
-      const qBase = quatFromHeadingPitchRoll(r.headingDeg, 0, 0);
-      const qSpin = quatFromAxisAngle([0, 0, 1], timeSec * (isNext ? 0.55 : 0.2));
-      const qRing = quatMul(qBase, qSpin);
-      mat4FromRTS(qRing, [r.x, r.y, r.z], [r.radius * pulse, r.radius * pulse, r.radius * pulse], this.tempModel);
-      const tint = isNext ? [1.0, 0.98, 0.92] : [0.40, 0.78, 0.65];
-      this.drawLit(this.ringSolidMesh, this.tempModel, tint, 0.42, 0);
-    }
-
-    // Player Aircraft (using interpolated renderPos & renderQuat for silky 144Hz/240Hz motion!)
-    const acModel = mat4FromRTS(renderQuat, renderPos, [1, 1, 1], new Float32Array(16));
-    if (camera.mode === CAMERA_MODES.COCKPIT) {
-      this.drawLit(this.cockpitMesh, acModel, [1, 1, 1], 0.0, 2, this.textures.aircraft);
-    } else {
-      this.drawLit(jet.body, acModel, [1, 1, 1], 0.48, 2, this.textures.aircraft);
-      if (ac.gearPos > 0.03) {
-        const gearLocal = mat4FromRTS([0, 0, 0, 1], [0, (1 - ac.gearPos) * 1.15, 0], [1, ac.gearPos, 1]);
-        const gearWorld = mat4Mul(acModel, gearLocal);
-        this.drawLit(jet.gear, gearWorld, [1, 1, 1], 0.48, 0);
-      }
-      if (ac.flapPos > 0.03) {
-        const pivotZ = ac.aircraftId === 'vx14' ? 2.85 : ac.aircraftId === 'a12' ? 1.48 : 2.15;
-        const angle = degToRad(ac.flapPos * 24);
-        const flapQ = quatFromAxisAngle([1, 0, 0], -angle);
-        const toPivot = mat4FromRTS([0, 0, 0, 1], [0, -0.06, pivotZ], [1, 1, 1]);
-        const rotPivot = mat4FromRTS(flapQ, [0, 0, 0], [1, 1, 1]);
-        const fromPivot = mat4FromRTS([0, 0, 0, 1], [0, 0.06, -pivotZ], [1, 1, 1]);
-        const flapLocal = mat4Mul(toPivot, mat4Mul(rotPivot, fromPivot));
-        const flapWorld = mat4Mul(acModel, flapLocal);
-        this.drawLit(jet.flaps, flapWorld, [1, 1, 1], 0.48, 2, this.textures.aircraft);
+    for (let i = 0; i < this.ringPool.length; i++) {
+      const idx = mission.activeRingIndex + i;
+      const mesh = this.ringPool[i];
+      if (idx < rings.length) {
+        const r = rings[idx];
+        const pulse = i === 0 ? 1 + Math.sin(timeSec * 4.2) * 0.03 : 0.92;
+        mesh.visible = true;
+        mesh.position.set(r.x, r.y, r.z);
+        mesh.rotation.set(0, degToRad(-r.headingDeg), timeSec * (i === 0 ? 0.55 : 0.2));
+        mesh.scale.setScalar(r.radius * pulse);
+      } else {
+        mesh.visible = false;
       }
     }
 
-    // 4. Additive & Translucent Pass (HUD Combiner Glass, Ring Halos, Mach-Diamond Afterburners)
-    gl.enable(gl.BLEND);
-    gl.depthMask(false);
-    gl.useProgram(this.addProg);
-    gl.uniformMatrix4fv(this.uAdd.vp, false, camera.viewProj);
+    // 5. Render Combat Entities (Enemy Fighters, Tracers, Homing Missiles + Smoke Trails, Flak, Explosions!)
+    if (combat) {
+      // Enemy Fighters
+      for (let i = 0; i < this.enemyFighterPool.length; i++) {
+        const mesh = this.enemyFighterPool[i];
+        const f = combat.enemyFighters[i];
+        if (f && f.alive) {
+          mesh.visible = true;
+          mesh.position.set(f.pos[0], f.pos[1], f.pos[2]);
+          mesh.quaternion.set(f.quat[0], f.quat[1], f.quat[2], f.quat[3]);
+        } else {
+          mesh.visible = false;
+        }
+      }
 
-    // Translucent phosphor-green HUD combiner glass in Cockpit View
-    if (camera.mode === CAMERA_MODES.COCKPIT) {
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      gl.uniformMatrix4fv(this.uAdd.model, false, acModel);
-      gl.uniform3fv(this.uAdd.tint, [0.22, 0.96, 0.52]);
-      gl.uniform1f(this.uAdd.alpha, 0.09);
-      gl.bindVertexArray(this.cockpitGlassMesh.vao);
-      gl.drawArrays(gl.TRIANGLES, 0, this.cockpitGlassMesh.count);
-    }
+      // Friendly & Hostile Tracer Streaks
+      let fIdx = 0;
+      let hIdx = 0;
+      const tmpPos = new THREE.Vector3();
+      const tmpLook = new THREE.Vector3();
+      for (const b of combat.bullets) {
+        const pool = b.hostile ? this.hostileTracerPool : this.friendlyTracerPool;
+        const idx = b.hostile ? hIdx++ : fIdx++;
+        if (idx >= pool.length) continue;
+        const m = pool[idx];
+        m.visible = true;
+        tmpPos.set(b.pos[0], b.pos[1], b.pos[2]);
+        tmpLook.set(b.pos[0] + b.vel[0], b.pos[1] + b.vel[1], b.pos[2] + b.vel[2]);
+        m.position.copy(tmpPos);
+        m.lookAt(tmpLook);
+        m.scale.set(b.hostile ? 2.4 : 1.6, b.hostile ? 2.4 : 1.6, b.hostile ? 32 : 24);
+      }
+      for (let i = fIdx; i < this.friendlyTracerPool.length; i++) this.friendlyTracerPool[i].visible = false;
+      for (let i = hIdx; i < this.hostileTracerPool.length; i++) this.hostileTracerPool[i].visible = false;
 
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-    for (let i = mission.activeRingIndex; i < Math.min(rings.length, mission.activeRingIndex + 3); i++) {
-      const r = rings[i];
-      const isNext = i === mission.activeRingIndex;
-      const qRing = quatFromHeadingPitchRoll(r.headingDeg, 0, 0);
-      const pulse = isNext ? 1.0 + Math.sin(timeSec * 4.2) * 0.035 : 0.94;
-      mat4FromRTS(qRing, [r.x, r.y, r.z], [r.radius * pulse, r.radius * pulse, r.radius * pulse], this.tempModel);
-      gl.uniformMatrix4fv(this.uAdd.model, false, this.tempModel);
-      gl.uniform3fv(this.uAdd.tint, isNext ? [0.45, 1.0, 0.65] : [0.28, 0.85, 0.72]);
-      gl.uniform1f(this.uAdd.alpha, isNext ? 0.24 : 0.10);
-      gl.bindVertexArray(this.ringGlowMesh.vao);
-      gl.drawArrays(gl.TRIANGLES, 0, this.ringGlowMesh.count);
-    }
+      // Active Homing Missiles & Crisp White Smoke Ribbons
+      for (let i = 0; i < this.missilePool.length; i++) {
+        const slot = this.missilePool[i];
+        const m = combat.missiles[i];
+        if (m) {
+          slot.mesh.visible = true;
+          slot.mesh.position.set(m.pos[0], m.pos[1], m.pos[2]);
+          slot.mesh.quaternion.set(m.quat[0], m.quat[1], m.quat[2], m.quat[3]);
+          slot.trailMesh.visible = this.updateRibbonGeometry(slot.trailGeo, m.trail, 0.48, camera.pos);
+        } else {
+          slot.mesh.visible = false;
+          slot.trailMesh.visible = false;
+        }
+      }
 
-    // Multi-ring Mach-diamond afterburner plumes
-    if (camera.mode !== CAMERA_MODES.COCKPIT && ac.throttle > 0.25 && ac.fuel > 0) {
-      const flicker = 0.95 + Math.sin(timeSec * 52.0) * 0.05;
-      const flameLen = (0.36 + ac.throttle * 0.76) * flicker;
-      const flameRad = 0.78 + Math.max(0, ac.throttle - 0.8) * 0.42;
-      const localBurn = mat4FromRTS([0, 0, 0, 1], [0, 0, 0], [flameRad, flameRad, flameLen]);
-      const burnWorld = mat4Mul(acModel, localBurn);
+      // Billowing AA Flak Clouds + Bright Orange Burst Cores
+      for (let i = 0; i < this.flakPool.length; i++) {
+        const slot = this.flakPool[i];
+        const fc = combat.flakClouds[i];
+        if (fc) {
+          const t = fc.age / fc.maxAge;
+          const sc = fc.radius * (0.7 + t * 0.95);
+          slot.dark.visible = true;
+          slot.dark.position.set(fc.pos[0], fc.pos[1], fc.pos[2]);
+          slot.dark.scale.set(sc * 2.2, sc * 2.2, 1);
+          slot.dark.material.opacity = (1 - t) * 0.85;
 
-      gl.uniformMatrix4fv(this.uAdd.model, false, burnWorld);
-      gl.uniform3fv(this.uAdd.tint, ac.afterburnerActive ? [1.0, 0.56, 0.16] : [1.0, 0.42, 0.14]);
-      gl.uniform1f(this.uAdd.alpha, ac.afterburnerActive ? 0.68 : 0.34);
-      gl.bindVertexArray(jet.burnerOuter.vao);
-      gl.drawArrays(gl.TRIANGLES, 0, jet.burnerOuter.count);
+          slot.flash.visible = fc.flash > 0.02;
+          slot.flash.position.set(fc.pos[0], fc.pos[1], fc.pos[2]);
+          slot.flash.scale.set(sc * 1.9, sc * 1.9, 1);
+          slot.flash.material.opacity = fc.flash;
+        } else {
+          slot.dark.visible = false;
+          slot.flash.visible = false;
+        }
+      }
 
-      gl.uniform3fv(this.uAdd.tint, [0.76, 0.94, 1.0]);
-      gl.uniform1f(this.uAdd.alpha, ac.afterburnerActive ? 0.88 : 0.42);
-      gl.bindVertexArray(jet.burnerCore.vao);
-      gl.drawArrays(gl.TRIANGLES, 0, jet.burnerCore.count);
-    }
+      // Multi-Layer Fiery Explosions
+      for (let i = 0; i < this.explosionPool.length; i++) {
+        const slot = this.explosionPool[i];
+        const ex = combat.explosions[i];
+        if (ex) {
+          const t = ex.age / ex.maxAge;
+          const sc = ex.maxRadius * (0.38 + Math.pow(t, 0.55) * 1.42);
+          slot.core.visible = true;
+          slot.core.position.set(ex.pos[0], ex.pos[1], ex.pos[2]);
+          slot.core.scale.set(sc * 2.5, sc * 2.5, 1);
+          slot.core.material.opacity = Math.max(0, 1 - t * 1.15);
 
-    // 5. Delicate Wingtip Vapor Contrails
-    if (camera.mode !== CAMERA_MODES.COCKPIT && ac.trailsL.length > 2) {
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      gl.useProgram(this.trailProg);
-      gl.uniformMatrix4fv(this.uTrail.vp, false, camera.viewProj);
-      gl.uniform3fv(this.uTrail.color, mission.def.atmosphere === 'storm' ? [0.92, 0.84, 0.78] : [0.98, 0.97, 0.95]);
-      gl.bindVertexArray(this.trailVao);
-      for (const pts of [ac.trailsL, ac.trailsR]) {
-        const verts = buildTrailVertices(pts, 0.22);
-        if (verts.length > 0) {
-          gl.bindBuffer(gl.ARRAY_BUFFER, this.trailVbo);
-          gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
-          gl.drawArrays(gl.TRIANGLES, 0, verts.length / 4);
+          slot.ring.visible = t < 0.85;
+          slot.ring.position.set(ex.pos[0], ex.pos[1] + sc * 0.25, ex.pos[2]);
+          slot.ring.scale.set(sc * 2.1, sc * 2.1, 1);
+          slot.ring.material.opacity = Math.max(0, (1 - t / 0.85) * 0.72);
+        } else {
+          slot.core.visible = false;
+          slot.ring.visible = false;
+        }
+      }
+
+      // Rising Dark Smoke Columns (burning enemy ships & explosion trails)
+      for (let i = 0; i < this.smokePool.length; i++) {
+        const spr = this.smokePool[i];
+        const sp = combat.smokePuffs[i];
+        if (sp) {
+          const t = sp.age / sp.maxAge;
+          const sc = sp.size * (0.7 + t * 1.65);
+          spr.visible = true;
+          spr.position.set(sp.pos[0], sp.pos[1], sp.pos[2]);
+          spr.scale.set(sc * 2.0, sc * 2.0, 1);
+          spr.material.opacity = Math.sin(Math.min(1, t * 3.5) * Math.PI * 0.5) * (1 - t) * 0.72;
+        } else {
+          spr.visible = false;
         }
       }
     }
 
-    gl.depthMask(true);
-    gl.disable(gl.BLEND);
-    gl.bindVertexArray(null);
+    // 6. Player Wingtip Contrail Ribbons
+    const showTrails = camera.mode !== CAMERA_MODES.COCKPIT && ac.trailsL.length > 2;
+    const trailW = ac.brakePos > 0.35 || ac.gLoad > 2.2 ? 0.42 : 0.24;
+    this.contrails[0].mesh.visible = showTrails && this.updateRibbonGeometry(this.contrails[0].geo, ac.trailsL, trailW, camera.pos);
+    this.contrails[1].mesh.visible = showTrails && this.updateRibbonGeometry(this.contrails[1].geo, ac.trailsR, trailW, camera.pos);
+
+    this.renderer.render(this.scene, this.threeCam);
   }
 }

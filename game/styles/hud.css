@@ -1,4 +1,4 @@
-/* Kestrel Horizon V2 — Military Combat Phosphor-Green & Amber HUD Overlay Styles */
+/* Kestrel Horizon V3 — Frameless Military Combat Phosphor-Green HUD Overlay Styles */
 
 * {
   box-sizing: border-box;
@@ -12,7 +12,7 @@ body {
   height: 100%;
   overflow: hidden;
   background: #06100a;
-  color: #e6fff0;
+  color: #e8fff2;
   font-family: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
 }
 
@@ -47,13 +47,13 @@ body {
 
 .hud-bar {
   position: absolute;
-  top: 80px;
+  top: 72px;
   left: 18px;
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
   align-items: center;
-  max-width: 286px;
+  max-width: 288px;
   z-index: 10;
 }
 
@@ -64,36 +64,36 @@ body {
 .hud-bar .sep {
   width: 100%;
   height: 1px;
-  background: rgba(52, 255, 120, 0.20);
+  background: rgba(56, 255, 122, 0.18);
   margin: 2px 0;
 }
 
 .chip {
   appearance: none;
-  border: 1px solid rgba(52, 255, 120, 0.36);
-  background: rgba(5, 14, 10, 0.78);
-  color: #a6f5c2;
+  border: 1px solid rgba(56, 255, 122, 0.34);
+  background: rgba(4, 12, 8, 0.66);
+  color: #a8f7c4;
   font-family: "Consolas", "SFMono-Regular", monospace;
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.03em;
   padding: 4px 7px;
-  border-radius: 4px;
+  border-radius: 3px;
   cursor: pointer;
   transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
 .chip:hover {
-  background: rgba(14, 44, 26, 0.90);
-  border-color: #34ff78;
+  background: rgba(14, 44, 26, 0.88);
+  border-color: #38ff7a;
   color: #ffffff;
 }
 
 .chip.active {
-  background: rgba(16, 68, 36, 0.92);
-  border-color: #34ff78;
+  background: rgba(16, 68, 36, 0.90);
+  border-color: #38ff7a;
   color: #ffffff;
-  box-shadow: 0 0 10px rgba(52, 255, 120, 0.26);
+  box-shadow: 0 0 10px rgba(56, 255, 122, 0.28);
 }
 
 .overlay-card {
@@ -101,12 +101,12 @@ body {
   left: 50%;
   top: 46%;
   transform: translate(-50%, -50%);
-  width: min(600px, calc(100% - 40px));
+  width: min(610px, calc(100% - 40px));
   padding: 22px 26px;
-  border-radius: 12px;
-  background: linear-gradient(165deg, rgba(5, 14, 10, 0.92), rgba(7, 20, 14, 0.90));
-  border: 1.5px solid rgba(52, 255, 120, 0.52);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(52, 255, 120, 0.14);
+  border-radius: 10px;
+  background: linear-gradient(165deg, rgba(4, 13, 9, 0.90), rgba(7, 19, 13, 0.88));
+  border: 1.5px solid rgba(56, 255, 122, 0.54);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(56, 255, 122, 0.14);
   backdrop-filter: blur(8px);
   z-index: 20;
   text-align: center;
@@ -114,15 +114,15 @@ body {
 
 .overlay-card.debrief {
   left: auto;
-  right: 174px;
-  top: 43%;
+  right: 170px;
+  top: 42%;
   transform: translate(0, -50%);
-  width: min(432px, calc(100% - 220px));
+  width: min(442px, calc(100% - 220px));
   padding: 18px 22px;
 }
 
 .overlay-card.failed {
-  border-color: rgba(255, 42, 60, 0.78);
+  border-color: rgba(255, 42, 60, 0.80);
 }
 
 .overlay-card.hidden {
@@ -141,11 +141,11 @@ body {
 .overlay-card h1,
 .overlay-card h2 {
   margin: 0 0 8px;
-  font-size: 29px;
+  font-size: 27px;
   font-weight: 800;
   letter-spacing: 0.08em;
   color: #eafff2;
-  text-shadow: 0 2px 16px rgba(52, 255, 120, 0.28);
+  text-shadow: 0 2px 16px rgba(56, 255, 122, 0.28);
 }
 
 .overlay-card.failed h2 {
@@ -163,7 +163,7 @@ body {
   font-family: "Consolas", "SFMono-Regular", monospace;
   font-size: 11.5px;
   letter-spacing: 0.05em;
-  color: #34ff78;
+  color: #38ff7a;
   margin-bottom: 16px;
 }
 
@@ -180,9 +180,9 @@ body {
 
 .jet-btn {
   appearance: none;
-  border: 1px solid rgba(52, 255, 120, 0.32);
-  background: rgba(6, 16, 11, 0.82);
-  border-radius: 7px;
+  border: 1px solid rgba(56, 255, 122, 0.32);
+  background: rgba(5, 15, 10, 0.82);
+  border-radius: 6px;
   padding: 8px 6px;
   color: #b2ebd0;
   cursor: pointer;
@@ -205,9 +205,9 @@ body {
 }
 
 .jet-btn.active {
-  border-color: #34ff78;
+  border-color: #38ff7a;
   background: rgba(16, 62, 34, 0.88);
-  box-shadow: 0 0 12px rgba(52, 255, 120, 0.24);
+  box-shadow: 0 0 12px rgba(56, 255, 122, 0.24);
 }
 
 .key-grid {
@@ -217,9 +217,9 @@ body {
   text-align: left;
   padding: 11px 14px;
   margin-bottom: 16px;
-  border-radius: 8px;
+  border-radius: 7px;
   background: rgba(3, 10, 7, 0.78);
-  border: 1px solid rgba(52, 255, 120, 0.22);
+  border: 1px solid rgba(56, 255, 122, 0.22);
   font-size: 11.5px;
   color: #bce6cc;
 }
@@ -239,9 +239,9 @@ body {
 
 .stat {
   background: rgba(4, 11, 8, 0.84);
-  border: 1px solid rgba(52, 255, 120, 0.26);
-  border-radius: 8px;
-  padding: 9px 7px;
+  border: 1px solid rgba(56, 255, 122, 0.26);
+  border-radius: 6px;
+  padding: 9px 6px;
 }
 
 .stat.highlight {
@@ -261,9 +261,10 @@ body {
 .stat .val {
   display: block;
   font-family: "Consolas", "SFMono-Regular", monospace;
-  font-size: 18.5px;
+  font-size: 14.5px;
   font-weight: 800;
   color: #eafff2;
+  white-space: nowrap;
 }
 
 .stat.highlight .val {
@@ -278,7 +279,7 @@ body {
 
 .actions button {
   appearance: none;
-  border-radius: 7px;
+  border-radius: 6px;
   padding: 10px 20px;
   font-family: "Consolas", "SFMono-Regular", monospace;
   font-size: 12.5px;
@@ -294,7 +295,7 @@ body {
 }
 
 .actions button.primary {
-  border: 1.5px solid #34ff78;
+  border: 1.5px solid #38ff7a;
   background: linear-gradient(180deg, #169447, #0d5c2c);
   color: #ffffff;
 }

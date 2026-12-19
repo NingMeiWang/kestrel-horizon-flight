@@ -1,5 +1,6 @@
-// Procedural offline PBR-style WebGL2 detail textures baked onto Canvas2D at startup.
-// Zero external image requests — deterministic PRNG ensures byte-identical visual output.
+// Procedural offline Three.js PBR textures baked onto Canvas2D at startup (zero external assets!).
+
+import * as THREE from '../vendor/three.module.min.js';
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -11,137 +12,75 @@ function mulberry32(seed) {
   };
 }
 
-function uploadCanvasTexture(gl, canvas, repeat = true) {
-  const tex = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
-  gl.generateMipmap(gl.TEXTURE_2D);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
-  gl.bindTexture(gl.TEXTURE_2D, null);
+function makeCanvasTex(canvas, repeat = true, srgb = true) {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  tex.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  tex.anisotropy = 8;
+  if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
   return tex;
 }
 
-// 1. Alpine Terrain Micro-Detail Texture (512x512): crisp granite fracture grain, pine canopy speckles, snow streaks.
-function buildTerrainDetailCanvas(size = 512) {
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d');
-  const rand = mulberry32(104729);
-
-  // Neutral mid-grey base so multiplying preserves exact biome hue while injecting crisp relief!
-  ctx.fillStyle = '#c8c8c8';
-  ctx.fillRect(0, 0, size, size);
-
-  // Multi-scale mineral/foliage blotches (wrapped for seamless tiling)
-  for (let i = 0; i < 1600; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const r = 4 + rand() * 22;
-    const v = Math.floor(155 + (rand() - 0.5) * 95);
-    ctx.fillStyle = `rgba(${v},${v},${v},0.16)`;
-    for (const ox of [-size, 0, size]) {
-      for (const oy of [-size, 0, size]) {
-        if (x + ox + r < 0 || x + ox - r > size || y + oy + r < 0 || y + oy - r > size) continue;
-        ctx.beginPath();
-        ctx.arc(x + ox, y + oy, r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-  }
-
-  // Sharp rocky fracture lines & wind-swept scree ridges
-  ctx.lineWidth = 1.6;
-  for (let i = 0; i < 480; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const len = 14 + rand() * 44;
-    const ang = (rand() - 0.5) * 0.75;
-    const dark = rand() > 0.42;
-    ctx.strokeStyle = dark ? 'rgba(65,70,78,0.22)' : 'rgba(245,248,252,0.18)';
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
-    ctx.stroke();
-  }
-
-  // Fine high-frequency mineral grain
-  const img = ctx.getImageData(0, 0, size, size);
-  const d = img.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const jitter = (rand() - 0.5) * 26;
-    d[i] = Math.max(0, Math.min(255, d[i] + jitter));
-    d[i + 1] = Math.max(0, Math.min(255, d[i + 1] + jitter));
-    d[i + 2] = Math.max(0, Math.min(255, d[i + 2] + jitter));
-  }
-  ctx.putImageData(img, 0, 0);
-  return c;
-}
-
-// 2. Tactical Fighter Airframe Skin Texture (512x512): crisp stealth panel seams, rivets, gunmetal wear.
-function buildAircraftPanelCanvas(size = 512) {
+// 1. Tactical Fighter Metallic Panel & Rivet Skin Texture (512x512)
+function buildAircraftSkinCanvas(size = 512) {
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d');
   const rand = mulberry32(42197);
 
-  ctx.fillStyle = '#d4d8de';
+  ctx.fillStyle = '#d8dce2';
   ctx.fillRect(0, 0, size, size);
 
-  // Subtle tactical stealth tonal panels (low-vis splinter/block variation)
   const cells = 8;
   const step = size / cells;
   for (let gy = 0; gy < cells; gy++) {
     for (let gx = 0; gx < cells; gx++) {
-      const shade = Math.floor(196 + (rand() - 0.5) * 32);
+      const shade = Math.floor(204 + (rand() - 0.5) * 28);
       ctx.fillStyle = `rgb(${shade},${shade + 2},${shade + 5})`;
       ctx.fillRect(gx * step, gy * step, step, step);
     }
   }
 
-  // Subtle brushed-aluminum airframe streaks along airflow direction
-  for (let i = 0; i < 900; i++) {
+  // Airflow metallic grain streaks
+  for (let i = 0; i < 950; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const len = 18 + rand() * 64;
-    const bright = rand() > 0.5;
-    ctx.fillStyle = bright ? 'rgba(255,255,255,0.06)' : 'rgba(25,32,44,0.06)';
-    ctx.fillRect(x, y, 1.5, len);
+    const len = 18 + rand() * 68;
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.065)' : 'rgba(22,28,38,0.065)';
+    ctx.fillRect(x, y, 1.4, len);
   }
 
-  // Crisp recessed aircraft panel seam lines & specular highlight bevels
-  ctx.lineWidth = 1.5;
+  // Recessed stealth panel seams & highlight bevels
+  ctx.lineWidth = 1.4;
   for (let i = 0; i <= cells; i++) {
     const p = i * step;
-    ctx.strokeStyle = 'rgba(30,38,48,0.44)';
+    ctx.strokeStyle = 'rgba(24,32,42,0.46)';
     ctx.beginPath();
     ctx.moveTo(p, 0); ctx.lineTo(p, size);
     ctx.moveTo(0, p); ctx.lineTo(size, p);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(245,250,255,0.22)';
+    ctx.strokeStyle = 'rgba(250,252,255,0.22)';
     ctx.beginPath();
     ctx.moveTo(p + 1.5, 0); ctx.lineTo(p + 1.5, size);
     ctx.moveTo(0, p + 1.5); ctx.lineTo(size, p + 1.5);
     ctx.stroke();
   }
 
-  // Maintenance access hatches & inspection rivets
+  // Rivets & access panels
   for (let gy = 0; gy < cells; gy++) {
     for (let gx = 0; gx < cells; gx++) {
       const bx = gx * step;
       const by = gy * step;
-      ctx.fillStyle = 'rgba(36,44,54,0.38)';
+      ctx.fillStyle = 'rgba(28,36,46,0.38)';
       for (let r = 8; r < step; r += 12) {
         ctx.fillRect(bx + r, by + 4, 2, 2);
         ctx.fillRect(bx + 4, by + r, 2, 2);
       }
       if ((gx + gy) % 3 === 0) {
-        ctx.strokeStyle = 'rgba(34,42,52,0.42)';
+        ctx.strokeStyle = 'rgba(30,38,48,0.42)';
         ctx.strokeRect(bx + 14, by + 16, step - 28, step - 32);
       }
     }
@@ -149,54 +88,149 @@ function buildAircraftPanelCanvas(size = 512) {
   return c;
 }
 
-// 3. Weathered Runway & Carrier Non-Skid Deck Texture (512x512): asphalt grit, rubber skid marks, joints.
-function buildRunwayDeckCanvas(size = 512) {
+// 2. High-Resolution Aircraft Carrier Flight Deck Texture (1024x512 — non-skid grit, markings, wires, skid marks!)
+function buildCarrierDeckCanvas(label = '09', hostile = false) {
+  const W = 1024, H = 512;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d');
+  const rand = mulberry32(hostile ? 91233 : 66109);
+
+  // Dark weathered marine non-skid asphalt deck
+  ctx.fillStyle = hostile ? '#23262d' : '#262b32';
+  ctx.fillRect(0, 0, W, H);
+
+  // Fine gritty aggregate speckle
+  for (let i = 0; i < 6500; i++) {
+    const x = rand() * W;
+    const y = rand() * H;
+    const v = Math.floor(32 + rand() * 34);
+    ctx.fillStyle = `rgba(${v},${v + 2},${v + 5},0.34)`;
+    ctx.fillRect(x, y, 2 + rand() * 3, 2 + rand() * 2);
+  }
+
+  // Heavy rubber tire touchdown skid marks near aft arresting zone!
+  for (let i = 0; i < 85; i++) {
+    const x = 90 + rand() * 360;
+    const y = H * (0.28 + rand() * 0.42);
+    const len = 35 + rand() * 145;
+    ctx.fillStyle = `rgba(10,12,15,${0.12 + rand() * 0.16})`;
+    ctx.fillRect(x, y, len, 3 + rand() * 5);
+  }
+
+  // Deck perimeter yellow-red foul lines
+  ctx.strokeStyle = hostile ? '#e24432' : '#f2be22';
+  ctx.lineWidth = 7;
+  ctx.strokeRect(18, 22, W - 36, H - 44);
+
+  // Centerline dashed white-amber runway stripe along angled landing lane
+  ctx.strokeStyle = '#f2f5f7';
+  ctx.lineWidth = 7;
+  ctx.setLineDash([42, 26]);
+  ctx.beginPath();
+  ctx.moveTo(45, H * 0.47);
+  ctx.lineTo(W - 48, H * 0.47);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Outer landing lane white stripes
+  ctx.strokeStyle = 'rgba(240,245,248,0.82)';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(35, H * 0.22); ctx.lineTo(W - 42, H * 0.22);
+  ctx.moveTo(35, H * 0.72); ctx.lineTo(W - 42, H * 0.72);
+  ctx.stroke();
+
+  // Twin forward catapult shuttle tracks
+  ctx.strokeStyle = '#6e7884';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(W * 0.54, H * 0.34); ctx.lineTo(W - 34, H * 0.34);
+  ctx.moveTo(W * 0.54, H * 0.58); ctx.lineTo(W - 34, H * 0.58);
+  ctx.stroke();
+
+  // Four steel arresting cables across landing zone
+  for (let w = 0; w < 4; w++) {
+    const wx = 120 + w * 46;
+    ctx.strokeStyle = '#a8b3be';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(wx, H * 0.16);
+    ctx.lineTo(wx, H * 0.78);
+    ctx.stroke();
+  }
+
+  // Crisp bow hull numeral ('09' or '77')
+  ctx.save();
+  ctx.translate(W - 118, H * 0.47);
+  ctx.rotate(Math.PI * 0.5);
+  ctx.fillStyle = hostile ? 'rgba(240, 86, 68, 0.90)' : 'rgba(244, 248, 250, 0.92)';
+  ctx.font = 'bold 88px "Consolas", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 0, 0);
+  ctx.restore();
+
+  // Stern yellow-black hazard bar
+  ctx.fillStyle = hostile ? '#d63e2e' : '#f2be22';
+  for (let y = 26; y < H - 26; y += 28) {
+    ctx.fillRect(18, y, 16, 15);
+  }
+
+  return c;
+}
+
+// 3. Soft Volumetric Smoke / Flak Cloud Sprite Texture (128x128)
+function buildSmokeSpriteCanvas(size = 128) {
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d');
-  const rand = mulberry32(88317);
+  const rand = mulberry32(31415);
 
-  ctx.fillStyle = '#c4c7cc';
-  ctx.fillRect(0, 0, size, size);
-
-  // Coarse asphalt mineral aggregate
-  const img = ctx.getImageData(0, 0, size, size);
-  const d = img.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const n = (rand() - 0.5) * 48;
-    d[i] = Math.max(0, Math.min(255, d[i] + n));
-    d[i + 1] = Math.max(0, Math.min(255, d[i + 1] + n));
-    d[i + 2] = Math.max(0, Math.min(255, d[i + 2] + n));
-  }
-  ctx.putImageData(img, 0, 0);
-
-  // Longitudinal tire rubber touchdown streaks & weathered center wear
-  for (let i = 0; i < 65; i++) {
-    const x = size * (0.28 + rand() * 0.44);
-    const y = rand() * size;
-    const w = 2 + rand() * 7;
-    const h = 45 + rand() * 160;
-    ctx.fillStyle = `rgba(22,24,28,${0.08 + rand() * 0.14})`;
-    ctx.fillRect(x, y, w, h);
-  }
-
-  // Concrete/asphalt expansion slab seams
-  ctx.strokeStyle = 'rgba(28,32,36,0.34)';
-  ctx.lineWidth = 1.6;
-  for (let y = 0; y < size; y += 64) {
+  const cx = size * 0.5, cy = size * 0.5;
+  for (let i = 0; i < 18; i++) {
+    const ang = rand() * Math.PI * 2;
+    const dist = rand() * size * 0.20;
+    const px = cx + Math.cos(ang) * dist;
+    const py = cy + Math.sin(ang) * dist;
+    const r = size * (0.20 + rand() * 0.22);
+    const g = ctx.createRadialGradient(px, py, r * 0.08, px, py, r);
+    g.addColorStop(0, 'rgba(255,255,255,0.42)');
+    g.addColorStop(0.55, 'rgba(235,235,240,0.18)');
+    g.addColorStop(1, 'rgba(200,200,210,0.0)');
+    ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(size, y);
-    ctx.stroke();
+    ctx.arc(px, py, r, 0, Math.PI * 2);
+    ctx.fill();
   }
   return c;
 }
 
-export function createProceduralTextures(gl) {
+// 4. Radial Optical Bloom / Explosion / Light Flare Texture (128x128)
+function buildFlareSpriteCanvas(size = 128) {
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  const cx = size * 0.5;
+  const g = ctx.createRadialGradient(cx, cx, 1, cx, cx, cx);
+  g.addColorStop(0.0, 'rgba(255,255,255,1.0)');
+  g.addColorStop(0.22, 'rgba(255,244,210,0.85)');
+  g.addColorStop(0.55, 'rgba(255,165,65,0.28)');
+  g.addColorStop(1.0, 'rgba(255,120,20,0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  return c;
+}
+
+export function createNavalTextures() {
   return {
-    terrain: uploadCanvasTexture(gl, buildTerrainDetailCanvas(512), true),
-    aircraft: uploadCanvasTexture(gl, buildAircraftPanelCanvas(512), true),
-    runway: uploadCanvasTexture(gl, buildRunwayDeckCanvas(512), true),
+    aircraftSkin: makeCanvasTex(buildAircraftSkinCanvas(512), true, true),
+    friendlyDeck: makeCanvasTex(buildCarrierDeckCanvas('09', false), false, true),
+    enemyDeck: makeCanvasTex(buildCarrierDeckCanvas('77', true), false, true),
+    smokeSprite: makeCanvasTex(buildSmokeSpriteCanvas(128), false, true),
+    flareSprite: makeCanvasTex(buildFlareSpriteCanvas(128), false, true),
   };
 }

@@ -3,19 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Kestrel Horizon — Alpine Fjord Combat Flight Simulator</title>
+  <title>Kestrel Horizon — Naval Air Combat Flight Simulator</title>
   <link rel="stylesheet" href="./styles/hud.css">
 </head>
 <body>
   <div id="viewport">
-    <canvas id="gl-canvas" aria-label="Kestrel Horizon 3D combat flight simulation view"></canvas>
+    <canvas id="gl-canvas" aria-label="Kestrel Horizon Three.js naval air combat flight view"></canvas>
     <canvas id="hud-canvas" aria-hidden="true"></canvas>
 
-    <!-- Tactical top-left quick selector for missions, 3 combat jets, and avionics toggles -->
+    <!-- Compact tactical selector for missions, 3 combat jets, and avionics toggles -->
     <div id="quick-controls" class="hud-bar" role="toolbar" aria-label="Flight Controls">
-      <button id="btn-m1" class="chip active" data-mission="alpine-rings">1 · Alpine Rings</button>
-      <button id="btn-m2" class="chip" data-mission="island-approach">2 · Runway Final</button>
-      <button id="btn-m3" class="chip" data-mission="storm-recon">3 · Storm Recon</button>
+      <button id="btn-m1" class="chip active" data-mission="carrier-scramble">1 · Scramble</button>
+      <button id="btn-m2" class="chip" data-mission="fleet-strike">2 · Strike CV-77</button>
+      <button id="btn-m3" class="chip" data-mission="carrier-recovery">3 · Carrier Trap</button>
       <span class="sep"></span>
       <button id="btn-ac-kf21" class="chip active" data-aircraft="kf21">KF-21 Stealth</button>
       <button id="btn-ac-vx14" class="chip" data-aircraft="vx14">VX-14 Canard</button>
@@ -28,61 +28,61 @@
       <button id="btn-mute" class="chip">U · Audio</button>
     </div>
 
-    <!-- Military Tactical Briefing Card (dismisses immediately on any input or launch click) -->
+    <!-- Naval Combat Briefing Card -->
     <div id="launch-banner" class="overlay-card hidden" role="dialog" aria-label="Mission Briefing">
-      <div class="kicker">TACTICAL FLIGHT SIMULATOR · ALPINE FJORD AIRSPACE</div>
+      <div class="kicker">CARRIER AIR WING 09 · PACIFIC NAVAL THEATER</div>
       <h1>KESTREL HORIZON</h1>
-      <p id="launch-desc">Thread 10 aerial gates across the sunlit fjord peaks, trap on carrier CVN-09 Solstice, or fly a PAPI glideslope landing.</p>
+      <p id="launch-desc">Intercept hostile delta fighters over the strike group, punch through enemy AA flak to sink CV-77 IRONCLAD, or catch Wire 3 on CVN-09 VANGUARD.</p>
       <div class="jet-picker" role="group" aria-label="Select Fighter Aircraft">
         <button class="jet-btn active" data-aircraft="kf21"><b>KF-21 VANGUARD</b><span>Stealth Air-Superiority</span></button>
         <button class="jet-btn" data-aircraft="vx14"><b>VX-14 KESTREL</b><span>Canard Delta Interceptor</span></button>
         <button class="jet-btn" data-aircraft="a12"><b>A-12 IRONHAWK</b><span>Twin-Turbine Striker</span></button>
       </div>
       <div class="key-grid">
+        <span><b>LMB / SPACE</b> 20mm Rotary Cannon</span>
+        <span><b>RMB</b> Lock-On Homing Missile</span>
         <span><b>MOUSE / WASD</b> Aim &amp; Manual Override</span>
-        <span><b>SHIFT / X · WHEEL</b> Throttle &amp; A/B</span>
-        <span><b>Q / E</b> Rudder (Yaw)</span>
-        <span><b>V</b> Switch Fighter Jet</span>
-        <span><b>C</b> Chase / 3D Cockpit</span>
-        <span><b>G / F / B</b> Gear · Flaps · Brake</span>
-        <span><b>1 · 2 · 3</b> Switch Mission</span>
-        <span><b>M / R / U</b> Mouse-Aim · Reset · Audio</span>
+        <span><b>SHIFT / X · WHEEL</b> Mach Boost &amp; Brake</span>
+        <span><b>Q / E · B</b> Rudder &amp; Dorsal Airbrake</span>
+        <span><b>V / C</b> Switch Jet · 3D Cockpit</span>
+        <span><b>G / F</b> Landing Gear &amp; Flaps</span>
+        <span><b>1 · 2 · 3 / M</b> Missions · Mouse-Aim</span>
       </div>
       <div class="actions">
         <button id="btn-launch" class="primary">LAUNCH SORTIE</button>
-        <button id="btn-launch-cockpit" class="secondary">START IN COCKPIT</button>
+        <button id="btn-launch-cockpit" class="secondary">CARRIER FINAL (COCKPIT)</button>
       </div>
     </div>
 
-    <!-- Military Mission Complete / Landing / Crash Debrief Overlay -->
+    <!-- Military Mission Complete / Carrier Trap / Crash Debrief Overlay -->
     <div id="debrief-card" class="overlay-card debrief hidden" role="dialog" aria-label="Flight Debrief">
-      <div id="debrief-kicker" class="kicker">FLIGHT TELEMETRY DEBRIEF</div>
-      <h2 id="debrief-grade">GREASER LANDING</h2>
-      <p id="debrief-cause" class="cause">TOUCHDOWN ON KESTREL AIRBASE · CENTERLINE ±1.4m</p>
+      <div id="debrief-kicker" class="kicker">CARRIER RECOVERY · DEBRIEF</div>
+      <h2 id="debrief-grade">CARRIER WIRE 3 TRAP</h2>
+      <p id="debrief-cause" class="cause">ARRESTED ON CVN-09 VANGUARD · CENTERLINE ±1.2M</p>
       <div class="stats-grid">
         <div class="stat">
           <span class="label">TOUCHDOWN RATE</span>
-          <span id="stat-fpm" class="val">-128 FPM</span>
+          <span id="stat-fpm" class="val">-148 FPM</span>
         </div>
         <div class="stat">
-          <span class="label">GATES CLEARED</span>
-          <span id="stat-gates" class="val">2 / 2</span>
+          <span class="label">HOSTILES DOWN</span>
+          <span id="stat-gates" class="val">3 AIR · 2 SHIP</span>
         </div>
         <div class="stat">
           <span class="label">FUEL REMAINING</span>
-          <span id="stat-fuel" class="val">58%</span>
+          <span id="stat-fuel" class="val">56%</span>
         </div>
         <div class="stat">
           <span class="label">AIRFRAME HULL</span>
-          <span id="stat-hull" class="val">100%</span>
+          <span id="stat-hull" class="val">96%</span>
         </div>
         <div class="stat">
-          <span class="label">FLIGHT TIME</span>
-          <span id="stat-time" class="val">01:08</span>
+          <span class="label">SORTIE TIME</span>
+          <span id="stat-time" class="val">01:34</span>
         </div>
         <div class="stat highlight">
-          <span class="label">MISSION SCORE</span>
-          <span id="stat-score" class="val">3,980</span>
+          <span class="label">COMBAT SCORE</span>
+          <span id="stat-score" class="val">6,450</span>
         </div>
       </div>
       <div class="actions">
