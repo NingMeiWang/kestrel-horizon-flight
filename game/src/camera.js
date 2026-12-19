@@ -116,8 +116,8 @@ export function updateCamera(cam, ac, dt, aspect, timeSec = 0, renderPos = ac.po
     const speedFactor = clamp((ac.iasKt - 120) / 220, 0, 1);
     const accelPull = clamp(ac.longAccelG * 1.15, -2.8, 2.8);
     const brakeDrift = -ac.brakePos * 2.1;
-    const backDist = 17.6 + speedFactor * 2.8 + accelPull + brakeDrift + (ac.afterburnerActive ? 1.2 : 0);
-    const heightOff = 3.8 + speedFactor * 0.3;
+    const backDist = 16.4 + speedFactor * 2.5 + accelPull + brakeDrift + (ac.afterburnerActive ? 1.0 : 0);
+    const heightOff = 4.65 + speedFactor * 0.35;
     const lateralLag = clamp(ac.aileron * 1.15, -1.35, 1.35);
 
     const uprightWeight = clamp(up[1] * 0.5 + 0.5, 0, 1);

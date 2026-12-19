@@ -438,7 +438,7 @@ export function stepCombat(combat, ac, mission, dt, timeSec, fireControls) {
     if (m.trailTimer >= 0.022) {
       m.trailTimer = 0;
       m.trail.push([...m.pos]);
-      if (m.trail.length > 48) m.trail.shift();
+      if (m.trail.length > 60) m.trail.shift();
     }
 
     // Proximity detonation check!
@@ -515,8 +515,8 @@ export function stepCombat(combat, ac, mission, dt, timeSec, fireControls) {
     sp.pos[2] += sp.vel[2] * dt;
     if (sp.age >= sp.maxAge) combat.smokePuffs.splice(i, 1);
   }
-  if (combat.smokePuffs.length > 90) combat.smokePuffs.splice(0, combat.smokePuffs.length - 90);
-  if (combat.flakClouds.length > 36) combat.flakClouds.splice(0, combat.flakClouds.length - 36);
+  if (combat.smokePuffs.length > 110) combat.smokePuffs.splice(0, combat.smokePuffs.length - 110);
+  if (combat.flakClouds.length > 40) combat.flakClouds.splice(0, combat.flakClouds.length - 40);
 
   return events;
 }

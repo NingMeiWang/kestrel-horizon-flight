@@ -8,19 +8,22 @@ An original offline **Three.js** PBR **Naval Air Combat** flight simulator set o
 
 ## Features
 
-- **Three.js PBR Naval Theater (100% Offline)**: vendored `three.module.min.js` with `ACESFilmicToneMapping`, `PMREMGenerator` sky reflections, custom GLSL sunset sky dome & animated wave ocean, and procedural offline canvas PBR textures (`aircraftSkin`, `friendlyDeck`, `enemyDeck`, smoke & optical flares).
-- **Carrier Strike Group vs. Hostile Armada**:
-  - Friendly **`CVN-09 VANGUARD`** (angled flight deck, catapult tracks, 4 arresting wires, live optical landing lights, rotating radar, escort destroyers) — fly off the deck and land back for a **`CARRIER WIRE 3 TRAP`**.
-  - Hostile **`CV-77 IRONCLAD`** + AA escort cruisers + patrolling hostile delta interceptors firing glowing AA tracer streams & dark orange-core flak clouds into the dusk sky.
+- **Three.js PBR Naval Theater & Custom GLSL Shaders (100% Offline)**: vendored `three.module.min.js` with `ACESFilmicToneMapping`, dynamic `PMREMGenerator` sky reflections, Rayleigh/Mie sunset atmosphere with two-layer self-shadowed cumulus clouds (`skyAndVfxShaders.js`), derivative-filtered (`fwidth`) zero-moiré Gerstner + rotated FBM ocean & turbulent Kelvin V-wake shaders (`oceanShader.js`), and 1024px/2048px procedural Albedo + Sobel Normal + Roughness PBR textures (`textures.js`).
+- **20-Station Spline-Lofted Airframes & 3D Riveted Cockpit**:
+  - Continuous Catmull-Rom cross-section fuselage lofter, NACA supercritical airfoil wings, hollow caret/DSI intakes with turbofan disks, 14-petal serrated thrust-vectoring nozzles, and translucent bubble canopies with ACES ejection seat & pilot figure (`airframeLofter.js`, `aircraftBuilder.js`).
+  - Full 3D fighter cockpit (`cockpitBuilder.js`) with 32-rivet canopy arch, grab handles, AoA indexer, chamfered hexagonal green HUD combiner glass, backlit UFC keypad, and dual live 20-OSB 3D MFD screens.
+- **Asymmetric Supercarrier Strike Group vs. Hostile Armada (`fleetBuilder.js`)**:
+  - Friendly **`CVN-09 VANGUARD`** (`9.5°` angled landing deck, 5 folded-wing parked deck jets, drifting bow catapult steam, 4 raised steel arresting wires, hydraulic JBDs, 3D lattice radar masts, port-side IFLOLS meatball lights, escort stealth Aegis destroyers) — launch off the deck and recover for a **`CARRIER WIRE 3 TRAP`**.
+  - Hostile **`CV-77 IRONCLAD`** + stealth AA cruisers + twin-tail aggressor interceptors firing incandescent CIWS tracer salvos & volumetric FBM cauliflower flak bursts with blackbody detonation cores.
 - **Live Naval Combat Weapons**:
   - **20mm Rotary Autocannon (`LMB` / `Space`)** with rapid glowing tracer bolts, nose muzzle flash, and cannon lead pipper.
-  - **Lock-On Homing Missiles (`RMB`)** with nose-cone seeker acquisition (`SCAN` -> crimson `LOCK`), underwing launch, thick twisting white smoke ribbons, and multi-ring fiery explosions.
-- **Three Selectable PBR Combat Jets (`V` key)**:
-  - **KF-21 Vanguard** — stealth air-superiority twin-tail fighter with gold canopy & Mach-diamond twin afterburners.
-  - **VX-14 Kestrel** — ultra-agile forward-canard delta interceptor.
-  - **A-12 Ironhawk** — twin-turbine tactical striker with high-mounted nacelles, extra armor, and steady carrier handling.
-- **Visceral Acceleration & Deceleration Effects**: dynamic Mach FOV expansion, translucent **Prandtl-Glauert vapor cone**, screen-edge speed streaks, dynamic tail afterburner lighting, **visibly hinged dorsal speedbrake**, and forward braking inertia camera shift.
-- **Silky 144Hz/240Hz Frame Interpolation & Frameless Combat HUD**: 60Hz fixed 6-DOF aerodynamics with sub-frame SLERP interpolation, exponential camera smoothing, War Thunder–style Mouse-Aim (`M`), and frameless phosphor-green `HDG`/`IAS`/`ALT` tapes with rotating Naval Radar and live Aircraft Schematic MFDs.
+  - **Lock-On Homing Missiles (`RMB`)** with nose-cone seeker acquisition (`SCAN` -> crimson `LOCK`), underwing launch, curling FBM-eroded white smoke ribbons, and multi-layer blackbody explosions.
+- **Three Selectable Lofted PBR Combat Jets (`V` key)**:
+  - **KF-21 Vanguard** — 5th-gen blended-body stealth twin-tail fighter with gold canopy & 5-ring sapphire-violet Mach shock-diamond twin afterburners.
+  - **VX-14 Kestrel** — agile forward-canard compound-delta naval interceptor.
+  - **A-12 Ironhawk** — twin-turbine heavy naval striker with 7-barrel nose Gatling cannon, spun-titanium high turbofan nacelles, and rugged carrier handling.
+- **Visceral Acceleration & Deceleration Effects**: dynamic Mach FOV expansion, over-wing LERX transonic condensation mist & feathered Prandtl-Glauert shock skirt, screen-edge speed streaks, dynamic tail afterburner lighting, **recessed hydraulic dorsal speedbrake**, and forward braking inertia camera shift.
+- **Silky 144Hz/240Hz Frame Interpolation & Dark-Keylined Frameless HUD**: 60Hz fixed 6-DOF aerodynamics with sub-frame SLERP interpolation, exponential camera smoothing, War Thunder–style Mouse-Aim (`M`), collimated cockpit HUD mode, and frameless phosphor-green `HDG`/`IAS`/`ALT` vector brackets (`instruments.js`).
 
 ## Controls (Zero Chrome Shortcut Conflicts)
 
